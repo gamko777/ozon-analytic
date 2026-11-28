@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="theme-color" content="#07111d">
-<title>SNIPER FUTURE VISION AI</title>
+<title>SNIPER FUTURE VISION AI 1.1 FIX</title>
 <style>
 :root{
  --bg:#07111d;--panel:#101e2d;--panel2:#142638;
@@ -133,7 +133,7 @@ footer{text-align:center;padding:18px;color:var(--muted);font-size:10px}
 <body>
 
 <header>
- <div class="brand">SNIPER <span>FUTURE VISION AI</span></div>
+ <div class="brand">SNIPER <span>FUTURE VISION AI 1.1 FIX</span></div>
  <div class="subbrand">HISTORICAL PATTERN RECOGNITION · PROBABILISTIC FORECAST</div>
  <div class="statusbar">
   <span class="pill" id="connectionStatus">MOEX: подключение...</span>
@@ -194,6 +194,12 @@ footer{text-align:center;padding:18px;color:var(--muted);font-size:10px}
  <div class="small" id="dataInfo" style="margin-top:10px">
   Ожидание загрузки биржевых данных.
  </div>
+ <div class="metrics" style="margin-top:10px">
+  <div class="metric"><div class="metric-label">ПОСЛЕДНЯЯ СДЕЛКА MOEX</div><div class="metric-value" id="livePrice">—</div></div>
+  <div class="metric"><div class="metric-label">ВРЕМЯ СДЕЛКИ</div><div class="metric-value" id="liveTime">—</div></div>
+  <div class="metric"><div class="metric-label">ВОЗРАСТ КОТИРОВКИ</div><div class="metric-value" id="quoteAge">—</div></div>
+ </div>
+ <div class="small" id="quoteStatus" style="margin-top:8px">Котировка ещё не проверена.</div>
 </section>
 
 <section class="panel">
@@ -280,9 +286,13 @@ footer{text-align:center;padding:18px;color:var(--muted);font-size:10px}
  <div class="small" style="margin-bottom:10px">
   Внешний график для визуального сравнения котировок и сигналов.
  </div>
- <iframe id="tvFrame" class="tv-frame"
-  src="https://s.tradingview.com/widgetembed/?symbol=MOEX%3AOZON&interval=5&theme=dark&style=1&locale=ru&toolbarbg=0b1927&hide_top_toolbar=false&hide_side_toolbar=true&allow_symbol_change=true&save_image=false&calendar=false"
-  loading="lazy" allowfullscreen></iframe>
+ <div class="toolbar">
+  <button id="openTvBtn">ОТКРЫТЬ TRADINGVIEW ОТДЕЛЬНО</button>
+  <span class="small" id="tvStatus">Загрузка независимого графика…</span>
+ </div>
+ <iframe id="tvFrame" class="tv-frame" title="Независимый график TradingView"
+  src="https://s.tradingview.com/widgetembed/?symbol=MOEX%3AOZON&interval=1&theme=dark&style=1&locale=ru&toolbarbg=0b1927&hide_top_toolbar=false&hide_side_toolbar=true&allow_symbol_change=false&save_image=false&calendar=false"
+  loading="eager" allowfullscreen></iframe>
  <div class="small" style="margin-top:8px">
   TradingView является независимым визуальным источником. Его котировки
   могут отличаться по времени и условиям предоставления данных.
@@ -363,7 +373,11 @@ const state = {
  lastAnalysis:0,
  history:[],
  interval:1,
- ticker:"OZON"
+ ticker:"OZON",
+ quote:null,
+ requestId:0,
+ controller:null,
+ quoteMaxAgeMs:15*60*1000
 };
 
 const COLORS={
@@ -375,7 +389,7 @@ const COLORS={
 function log(message){
  const el=$("log");
  const time=new Date().toLocaleTimeString("ru-RU");
- el.innerHTML=`${time} — ${message}<br>`+el.innerHTML;
+ el.innerHTML=\`\${time} — \${message}<br>\`+el.innerHTML;
 }
 
 function setStatus(id,text,type=""){
@@ -427,97 +441,206 @@ function issURL(ticker,interval,from,start){
  +"&iss.meta=off";
 }
 
-async function fetchCandles(){
+function tvInterval(value){
+ const map={"1":"1","10":"10","60":"60","24":"D"};
+ return map[String(value)]||"5";
+}
+
+function updateTradingView(){
+ const ticker=$("ticker").value;
+ const interval=tvInterval($("interval").value);
+ const symbol="MOEX:"+ticker;
+ const url="https://s.tradingview.com/widgetembed/?symbol="+
+  encodeURIComponent(symbol)+"&interval="+interval+
+  "&theme=dark&style=1&locale=ru&toolbarbg=0b1927"+
+  "&hide_top_toolbar=false&hide_side_toolbar=true"+
+  "&allow_symbol_change=false&save_image=false&calendar=false";
+ $("tvFrame").src=url;
+ $("tvStatus").textContent="TradingView: "+symbol+" · интервал "+interval;
+ $("openTvBtn").onclick=()=>window.open(
+  "https://ru.tradingview.com/chart/?symbol="+encodeURIComponent(symbol),
+  "_blank","noopener"
+ );
+}
+
+function clearCurrentAnalysis(message){
+ state.quote=null;
+ state.forecast=null;
+ $("livePrice").textContent="—";
+ $("liveTime").textContent="—";
+ $("quoteAge").textContent="—";
+ $("quoteStatus").textContent=message||"Котировка не подтверждена.";
+ $("chartPrice").textContent=state.ticker+" · цена не подтверждена";
+ $("aiStatus").textContent="AI: ожидание достоверной котировки";
+ $("aiStatus").className="pill warn";
+ $("matchCount").textContent="—";
+ $("upProb").textContent="—";
+ $("downProb").textContent="—";
+ $("similarity").textContent="—";
+ $("dataQuality").textContent="Котировка не подтверждена";
+ drawChart();
+}
+
+function parseMoexDateTime(row){
+ const date=String(row.TRADEDATE||"").trim();
+ const time=String(row.SYSTIME||row.UPDATETIME||"").trim();
+ if(!date||!time)return null;
+ const ms=Date.parse(date+"T"+time);
+ return Number.isFinite(ms)?ms:null;
+}
+
+async function readJsonResponse(response){
+ const raw=await response.text();
+ if(!response.ok)throw new Error("HTTP "+response.status);
+ if(!raw||!raw.trim())throw new Error("MOEX вернула пустой ответ");
+ try{return JSON.parse(raw);}
+ catch(e){throw new Error("MOEX вернула повреждённый JSON");}
+}
+
+async function fetchQuote(ticker,signal){
+ const url="https://iss.moex.com/iss/engines/stock/markets/shares/securities/"+
+  encodeURIComponent(ticker)+".json?iss.meta=off&iss.only=marketdata"+
+  "&marketdata.columns=SECID,BOARDID,LAST,TRADEDATE,SYSTIME,UPDATETIME";
+ const response=await fetch(url,{cache:"no-store",signal});
+ const json=await readJsonResponse(response);
+ const block=json.marketdata;
+ if(!block||!Array.isArray(block.data)||!Array.isArray(block.columns))
+  throw new Error("В ответе MOEX нет блока marketdata");
+ const idx={};
+ block.columns.forEach((c,i)=>idx[c]=i);
+ const rows=block.data.map(row=>{
+  const get=k=>idx[k]===undefined?null:row[idx[k]];
+  return {ticker:get("SECID"),board:get("BOARDID"),price:Number(get("LAST")),
+   tradeDate:get("TRADEDATE"),sysTime:get("SYSTIME"),updateTime:get("UPDATETIME")};
+ }).filter(x=>x.ticker===ticker&&Number.isFinite(x.price)&&x.price>0);
+ if(!rows.length)throw new Error("MOEX не вернула цену последней сделки для "+ticker);
+ rows.sort((a,b)=>(a.board==="TQBR"?-1:0)-(b.board==="TQBR"?-1:0));
+ const chosen=rows[0];
+ const timestamp=parseMoexDateTime({TRADEDATE:chosen.tradeDate,
+  SYSTIME:chosen.sysTime,UPDATETIME:chosen.updateTime});
+ return {...chosen,timestamp,receivedAt:Date.now()};
+}
+
+function renderQuote(quote){
+ if(!quote){
+  $("livePrice").textContent="—";
+  $("liveTime").textContent="—";
+  $("quoteAge").textContent="—";
+  return false;
+ }
+ $("livePrice").textContent=formatPrice(quote.price)+" ₽";
+ $("liveTime").textContent=quote.timestamp?
+  new Date(quote.timestamp).toLocaleString("ru-RU"):"Время не предоставлено";
+ const age=quote.timestamp?Math.max(0,Date.now()-quote.timestamp):null;
+ $("quoteAge").textContent=age===null?"Неизвестно":
+  (age<60000?Math.floor(age/1000)+" сек.":Math.floor(age/60000)+" мин.");
+ const fresh=age!==null&&age<=state.quoteMaxAgeMs;
+ $("quoteStatus").textContent=fresh?
+  "MOEX ISS: последняя сделка получена; возраст не более 15 минут.":
+  "Котировка устарела или время сделки неизвестно. Новый прогноз заблокирован.";
+ $("quoteStatus").style.color=fresh?"#22c78a":"#eab85d";
+ $("chartPrice").textContent=state.ticker+" · "+formatPrice(quote.price)+" ₽ (MOEX)";
+ return fresh;
+}
+
+async function fetchCandles(incremental=false){
  const ticker=$("ticker").value;
  const interval=Number($("interval").value);
  const days=Number($("historyDays").value);
- const from=dateFromDays(days);
-
+ const from=dateFromDays(incremental?7:days);
+ const requestId=++state.requestId;
+ if(state.controller)state.controller.abort();
+ const controller=new AbortController();
+ state.controller=controller;
  state.loading=true;
  state.ticker=ticker;
  state.interval=interval;
-
+ if(!incremental){
+  state.data=[];
+  state.display=[];
+  clearCurrentAnalysis("Ожидание новой котировки MOEX.");
+ }
  setStatus("connectionStatus","MOEX: загрузка...","warn");
  $("loadBtn").disabled=true;
-
- let all=[];
- let start=0;
-
  try{
-  for(let page=0;page<20;page++){
-   const url=issURL(ticker,interval,from,start);
-   const response=await fetch(url,{cache:"no-store"});
-   if(!response.ok)throw Error("HTTP "+response.status);
-
-   const json=await response.json();
+  const quotePromise=fetchQuote(ticker,controller.signal);
+  let all=[];
+  let start=0;
+  for(let page=0;page<40;page++){
+   if(requestId!==state.requestId)return;
+   const response=await fetch(issURL(ticker,interval,from,start),
+    {cache:"no-store",signal:controller.signal});
+   const json=await readJsonResponse(response);
    const block=json.candles;
-
-   if(!block || !block.data || !block.data.length)break;
-
-   const columns=block.columns;
-   const index={
-    open:columns.indexOf("open"),
-    close:columns.indexOf("close"),
-    high:columns.indexOf("high"),
-    low:columns.indexOf("low"),
-    volume:columns.indexOf("volume"),
-    begin:columns.indexOf("begin"),
-    end:columns.indexOf("end")
-   };
-
-   const rows=block.data.map(r=>({
-    time:r[index.begin],
-    end:r[index.end],
-    open:Number(r[index.open]),
-    close:Number(r[index.close]),
-    high:Number(r[index.high]),
-    low:Number(r[index.low]),
-    volume:Number(r[index.volume])||0
-   })).filter(c=>
-    Number.isFinite(c.open)&&
-    Number.isFinite(c.close)&&
-    Number.isFinite(c.high)&&
-    Number.isFinite(c.low)
-   );
-
+   if(!block||!Array.isArray(block.data)||!block.data.length)break;
+   const columns=block.columns||[];
+   const index={open:columns.indexOf("open"),close:columns.indexOf("close"),
+    high:columns.indexOf("high"),low:columns.indexOf("low"),
+    volume:columns.indexOf("volume"),begin:columns.indexOf("begin"),
+    end:columns.indexOf("end")};
+   if(Object.values(index).some(v=>v<0))
+    throw new Error("В свечах MOEX отсутствуют обязательные поля");
+   const rows=block.data.map(row=>({time:row[index.begin],end:row[index.end],
+    open:Number(row[index.open]),close:Number(row[index.close]),
+    high:Number(row[index.high]),low:Number(row[index.low]),
+    volume:Number(row[index.volume])||0
+   })).filter(c=>c.time&&[c.open,c.close,c.high,c.low].every(Number.isFinite));
    if(!rows.length)break;
    all.push(...rows);
-
    if(rows.length<500)break;
    start+=rows.length;
   }
-
+  if(requestId!==state.requestId)return;
   all.sort((a,b)=>new Date(a.time)-new Date(b.time));
-
   const unique=new Map();
+  if(incremental)state.data.forEach(c=>unique.set(c.time,c));
   all.forEach(c=>unique.set(c.time,c));
-  all=[...unique.values()];
-
-  if(all.length<50){
-   throw Error("Недостаточно свечей: "+all.length);
-  }
-
+  all=[...unique.values()].sort((a,b)=>new Date(a.time)-new Date(b.time));
+  if(all.length<50)throw new Error("Недостаточно свечей: "+all.length);
   state.data=all;
-
-  setStatus("connectionStatus","MOEX: данные получены","ok");
-
-  $("dataInfo").textContent=
-   "Инструмент "+ticker+
-   " · Свечей: "+all.length+
-   " · Последняя: "+all[all.length-1].time;
-
-  log("Загружено свечей MOEX ISS: "+all.length);
-
-  analyzeAll();
-
+  $("dataInfo").textContent="Инструмент "+ticker+" · Свечей: "+all.length+
+   " · Последняя свеча: "+all[all.length-1].time+
+   (incremental?" · обновлены последние 7 дней":" · историческая выборка");
+  log((incremental?"Обновлены последние свечи":"Загружена история")+
+   " MOEX ISS: "+all.length);
+  try{
+   const quote=await quotePromise;
+   if(requestId!==state.requestId)return;
+   state.quote=quote;
+   const fresh=renderQuote(quote);
+   setStatus("connectionStatus",fresh?"MOEX: цена подтверждена":"MOEX: цена устарела",
+       fresh?"ok":"warn");
+   if(fresh)analyzeAll();
+   else{
+    state.forecast=null;
+    renderForecast(null);
+    setStatus("aiStatus","AI: прогноз заблокирован — котировка устарела","warn");
+    drawChart();
+   }
+  }catch(qError){
+   if(requestId!==state.requestId)return;
+   state.quote=null;
+   renderQuote(null);
+   setStatus("connectionStatus","MOEX: нет актуальной цены","warn");
+   state.forecast=null;
+   renderForecast(null);
+   setStatus("aiStatus","AI: прогноз заблокирован","warn");
+   log("Не удалось подтвердить последнюю сделку: "+qError.message);
+   drawChart();
+  }
  }catch(error){
-  setStatus("connectionStatus","MOEX: ошибка","warn");
+  if(error.name==="AbortError"||requestId!==state.requestId)return;
+  state.data=[];
+  state.display=[];
+  clearCurrentAnalysis("Ошибка получения котировки/истории. Старые данные не используются.");
+  setStatus("connectionStatus","MOEX: ошибка загрузки","warn");
   log("Ошибка получения данных: "+error.message);
-  $("dataInfo").textContent=
-   "Не удалось получить данные MOEX. Проверь интернет, доступность ISS и CORS.";
+  $("dataInfo").textContent="Данные не загружены: "+error.message;
  }finally{
-  state.loading=false;
-  $("loadBtn").disabled=false;
+  if(requestId===state.requestId){
+   state.loading=false;
+   $("loadBtn").disabled=false;
+  }
  }
 }
 
@@ -1015,7 +1138,6 @@ function drawChart(){
  const x=i=>left+(i+0.5)*step;
  const y=p=>top+(max-p)/(max-min)*chartH;
 
- // Сетка
  ctx.strokeStyle=COLORS.grid;
  ctx.lineWidth=1;
  ctx.fillStyle=COLORS.muted;
@@ -1031,7 +1153,6 @@ function drawChart(){
   ctx.fillText(formatPrice(value),3,yy-3);
  }
 
- // Прогнозная тень
  if(forecast&&forecast.path.length>1){
   const path=forecast.path;
   const start=visible.length-1;
@@ -1067,7 +1188,6 @@ function drawChart(){
   ctx.setLineDash([]);
  }
 
- // Настоящие свечи / синтетические бары
  visible.forEach((c,i)=>{
   const xx=x(i);
   const rising=c.close>=c.open;
@@ -1089,7 +1209,6 @@ function drawChart(){
   ctx.fillRect(xx-bodyW/2,topY,bodyW,bh);
  });
 
- // Разделитель прогноза
  if(forecast){
   const xx=x(visible.length-0.5);
   ctx.strokeStyle=COLORS.cyan;
@@ -1155,7 +1274,6 @@ function saveForecast(result){
   actual:null
  };
 
- // Не сохраняем повторный прогноз на ту же свечу.
  const exists=state.history.some(h=>
   h.ticker===item.ticker&&
   h.interval===item.interval&&
@@ -1177,18 +1295,12 @@ function checkForecasts(){
   if(item.checked||item.ticker!==state.ticker||
      Number(item.interval)!==state.interval)return;
 
-  const start=new Date(item.time).getTime();
-  const future=state.data.find(c=>{
-   const t=new Date(c.time).getTime();
-   return t>start;
-  });
-
-  if(!future)return;
-
   const startIndex=state.data.findIndex(c=>c.time===item.time);
-  const futureIndex=state.data.indexOf(future);
-
-  if(futureIndex-startIndex>=15){
+  if(startIndex<0)return;
+  const futureIndex=startIndex+15;
+  if(futureIndex>=state.data.length)return;
+  const future=state.data[futureIndex];
+  if(future){
    item.actual=future.close;
    item.checked=true;
    item.correct=(
@@ -1230,7 +1342,7 @@ function renderArchive(){
   const cls=x.checked?(x.correct?"green":"red"):"yellow";
 
   return `<tr>
-   <td>${escapeHTML(x.time)}</td>
+   <td>${escapeHTML(x.ticker+" · "+x.time+" · "+x.interval)}</td>
    <td>${formatPrice(x.price)}</td>
    <td>${formatPrice(x.target)}</td>
    <td>${escapeHTML(x.direction)}</td>
@@ -1252,6 +1364,14 @@ function escapeHTML(value){
 
 function analyzeAll(){
  if(state.data.length<50)return;
+ const quote=state.quote;
+ const quoteAge=quote&&quote.timestamp?Date.now()-quote.timestamp:Infinity;
+ if(!quote||!Number.isFinite(quoteAge)||quoteAge>state.quoteMaxAgeMs){
+  state.forecast=null;
+  renderForecast(null);
+  setStatus("aiStatus","AI: прогноз заблокирован — нет свежей котировки","warn");
+  return;
+ }
 
  state.display=getDisplayData();
 
@@ -1268,9 +1388,7 @@ function analyzeAll(){
  if(result){
   saveForecast(result);
   $("chartPrice").textContent=
-   state.ticker+" · "+formatPrice(
-    state.data[state.data.length-1].close
-   );
+   state.ticker+" · "+formatPrice(quote.price)+" ₽ (MOEX)";
   setStatus("aiStatus","AI: анализ выполнен","ok");
 
   log("Анализ завершён. Исторических аналогов: "+result.count);
@@ -1305,16 +1423,14 @@ $("chartTabs").addEventListener("click",e=>{
 });
 
 $("ticker").addEventListener("change",()=>{
- const ticker=$("ticker").value;
- $("tvFrame").src=
-  "https://s.tradingview.com/widgetembed/?symbol=MOEX%3A"+
-  encodeURIComponent(ticker)+
-  "&interval=5&theme=dark&style=1&locale=ru"+
-  "&hide_side_toolbar=true&allow_symbol_change=true";
- fetchCandles();
+ updateTradingView();
+ fetchCandles(false);
 });
 
-$("interval").addEventListener("change",fetchCandles);
+$("interval").addEventListener("change",()=>{
+ updateTradingView();
+ fetchCandles(false);
+});
 $("historyDays").addEventListener("change",fetchCandles);
 $("renkoSize").addEventListener("change",()=>{
  if(state.data.length)analyzeAll();
@@ -1331,7 +1447,7 @@ $("autoBtn").addEventListener("click",()=>{
 
  if(state.auto){
   state.timer=setInterval(()=>{
-   if(!state.loading)fetchCandles();
+   if(!state.loading)fetchCandles(true);
   },60000);
   log("Автообновление включено: 60 секунд.");
  }else{
@@ -1380,13 +1496,14 @@ window.addEventListener("resize",drawChart);
 ========================================== */
 
 loadArchive();
+updateTradingView();
 drawChart();
 
 log("SNIPER FUTURE VISION AI запущен.");
 log("Режим: независимое исследование, без реальных сделок.");
 log("Первоначальный инструмент: OZON.");
 
-fetchCandles();
+fetchCandles(false);
 
 </script>
 </body>
