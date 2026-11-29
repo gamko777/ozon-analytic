@@ -1,0 +1,92 @@
+
+name: Build SNIPER GOLD AI 1.3 FIX APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Собрать SNIPER GOLD AI APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Получить исходный код
+        uses: actions/checkout@v4
+
+      - name: Проверить приложение
+        run: |
+          test -s index.html
+          grep -q 'SNIPER GOLD AI' index.html
+          grep -q 'TGLD' index.html
+
+      - name: Установить Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Установить Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Установить Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Установить Android platform
+        run: |
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Подготовить Capacitor
+        run: |
+          mkdir -p www
+          cp index.html www/index.html
+          npm init -y
+          npm install --save-exact @capacitor/core@7.4.3 @capacitor/android@7.4.3
+          npm install --save-dev --save-exact @capacitor/cli@7.4.3
+
+          cat > capacitor.config.json <<'JSON'
+          {
+            "appId": "com.gamko777.snipergold",
+            "appName": "SNIPER GOLD AI",
+            "webDir": "www",
+            "server": {
+              "androidScheme": "https"
+            }
+          }
+          JSON
+
+          npx cap add android
+          npx cap sync android
+
+      - name: Добавить разрешения
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          s = p.read_text()
+          pos = s.find('>', s.find('<manifest ')) + 1
+          permissions = '''
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+          '''
+          s = s[:pos] + permissions + s[pos:]
+          p.write_text(s)
+          PY
+
+      - name: Собрать APK
+        run: |
+          chmod +x android/gradlew
+          cd android
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Сохранить APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SNIPER-GOLD-AI-1.3-FIX-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
