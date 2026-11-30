@@ -114,7 +114,7 @@ th{color:var(--muted);font-weight:normal}
    <button class="primary" id="loadBtn">Загрузить</button>
   </div>
   <div class="muted" id="dataInfo" style="margin-top:9px">
-   Данные загружаются только из MOEX ISS. Для анализа используется отсечка задержки 1 минута. Обновление выполняется каждую минуту.
+   Данные загружаются только из MOEX ISS. Для анализа используется задержка данных MOEX 20 минут. Обновление выполняется каждую минуту.
   </div>
  </div>
 
@@ -262,9 +262,9 @@ th{color:var(--muted);font-weight:normal}
 <script>
 const $=id=>document.getElementById(id);
 const STORE="sniper_ai_30_state";
-const DELAY=60*1000;
+const DELAY=20*60*1000;
 const REFRESH=60*1000;
-const MAX_FRESH_AGE=3*60*1000;
+const MAX_FRESH_AGE=DELAY+2*REFRESH;
 const HORIZON=15;
 const MAX_HISTORY_PAGES=240;
 const PAGE_SIZE=500;
@@ -669,13 +669,13 @@ function analyzeAll(){
   (state.dataError||marketOpen&&!fresh?"warn":"good");
 
  $("connection").textContent=state.dataError?"MOEX: ошибка":
-  marketOpen?(fresh?"MOEX: задержка 1 мин":"MOEX: устаревшие данные"):"MOEX: рынок закрыт";
+  marketOpen?(fresh?"MOEX: задержка 20 мин":"MOEX: устаревшие данные"):"MOEX: рынок закрыт";
  $("connection").className="pill "+
   (state.dataError||marketOpen&&!fresh?"warn":"good");
 
  $("dataInfo").textContent=state.ticker+" · "+state.data.length+
   " свечей · Последняя: "+fmtTime(last.time)+
-  " · Источник MOEX ISS · Задержка 1 минута · Обновление каждую минуту · "+
+  " · Источник MOEX ISS · Задержка 20 минут · Обновление каждую минуту · "+
   (marketOpen?"торговая сессия открыта":"торговая сессия закрыта")+
   " · Загружено "+new Date(state.lastFetch).toLocaleTimeString("ru-RU");
 
@@ -710,7 +710,7 @@ function analyzeAll(){
  }else if(!marketOpen){
   reason="Биржа закрыта. Автоматическая торговля приостановлена; ручные виртуальные операции используют последнюю доступную цену MOEX.";
  }else if(!fresh){
-  reason="Последняя свеча старше допустимых 3 минут. Автоматические операции заблокированы.";
+  reason="Последняя свеча старше допустимых 20 минут. Автоматические операции заблокированы.";
  }else if(future&&gold===future.direction&&gold!=="SIDE"){
   decision=gold;
   reason="GOLD и FUTURE VISION показывают одно направление. Историческое сходство не гарантирует повторения сценария.";
@@ -1056,7 +1056,7 @@ function trade(side,tf,qty,automatic=false){
  const fresh=Number.isFinite(age)&&age>=-60000&&age<=MAX_FRESH_AGE&&!state.dataError;
 
  if(!Number.isFinite(p)||p<=0||!last||state.dataError||(marketOpen&&!fresh)){
-  $("tradeMessage").textContent="Операция заблокирована: нет проверенной цены MOEX. Во время торгов последняя свеча должна быть не старше 3 минут.";
+  $("tradeMessage").textContent="Операция заблокирована: нет проверенной цены MOEX. Во время торгов последняя свеча должна быть не старше 20 минут.";
   log("Виртуальная операция заблокирована: цена MOEX не прошла проверку свежести.");
   return false;
  }
