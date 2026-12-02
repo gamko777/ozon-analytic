@@ -371,6 +371,7 @@ const STORE="sniper_ai_30_state";
 const VERSION=5;
 const QUOTE_POLL_MS=1000;
 const CANDLE_POLL_MS=5000;
+const HISTORY_REFRESH_MS=60000;
 const HORIZON=15;
 const MAX_HISTORY_PAGES=240;
 const PAGE_SIZE=500;
@@ -384,7 +385,7 @@ const TF=[
 
 const state={
  ticker:"TGLD",data:[],lastPrice:null,lastTime:null,liveCandle:null,lastQuoteTime:null,
- loading:false,timer:null,auto:false,
+ loading:false,timer:null,candleTimer:null,historyTimer:null,auto:false,
  autoIntervals:{ha:{1:true,5:true,15:true,30:true,60:true,120:true,240:true,1440:true},renko:{1:true,5:true,15:true,30:true,60:true,120:true,240:true,1440:true}},
  chartZoom:100,
  selectedTf:15,accounts:{},trades:[],
@@ -648,7 +649,7 @@ async function pollLatestCandle(){
   if(now-lastPollErrorLog>60000){log("Проверка последней свечи MOEX: "+e.message);lastPollErrorLog=now;}
  }finally{latestPollBusy=false;}
 }
-async function fetchHistory(){
+async function fetchHistory(forceFull=false){
  if(state.loading)return;
  state.loading=true;
  $("loadBtn").disabled=true;$("refreshBtn").disabled=true;
@@ -660,7 +661,7 @@ async function fetchHistory(){
   state.loading=false;$("loadBtn").disabled=false;$("refreshBtn").disabled=false;
   return;
  }
- const full=!state.data.length||ticker!==state.ticker;
+ const full=forceFull||!state.data.length||ticker!==state.ticker;
  const from=dateFromDays(full?Number($("days").value):3);
  const fromTime=parseTime(from+" 00:00:00");
  let rows=[],start=0,pages=0,oldestSeen=Infinity;
@@ -809,7 +810,7 @@ function analyze(data){
    c.high-c.low,
    Math.abs(c.high-prev.close),
    Math.abs(c.low-prev.close)
-  ));
+     ));
  }
  if(trs.length<period)return 0;
  let atr=trs.slice(0,period).reduce((a,b)=>a+b,0)/period;
@@ -932,13 +933,13 @@ function analyzeAll(){
  $("connection").className="pill "+(state.dataError?"warn":"good");
  $("dataInfo").textContent=state.ticker+" · "+state.data.length+
   " свечей · Последняя свеча: "+fmtTime(last.time)+
-  " · MOEX ISS · цена проверяется каждую секунду · свечи каждые 5 секунд · "+
+  " · MOEX ISS · цена проверяется каждую секунду · свечи каждые 5 секунд · полная история обновляется каждую минуту · "+
   (marketOpen?"сессия открыта":"сессия закрыта");
  $("diagnostics").innerHTML="MOEX ISS: "+(state.dataError?"ошибка":"подключено")+
   "<br>Статус торгов TQBR: "+(state.marketStatus||"по расписанию")+
   "<br>Свечей истории: "+state.data.length+
   "<br>Последняя цена: "+(state.lastPrice?price(state.lastPrice):"—")+
-  "<br>Опрос цены: каждую секунду · свечей: каждые 5 секунд · без искусственной задержки";
+  "<br>Опрос цены: каждую секунду · свечей: каждые 5 секунд · полная история: каждую минуту · без искусственной задержки";
 
  state.analysis={};
  TF.forEach(tf=>state.analysis[tf.id]=analyze(dataFor(tf.min)));
@@ -1498,10 +1499,10 @@ document.querySelectorAll("[data-page]").forEach(b=>
 );
 
 $("loadBtn").addEventListener("click",()=>{
- state.data=[];state.dataError="";state.marketStatus="";
- fetchHistory();
+ state.dataError="";state.marketStatus="";
+ fetchHistory(true);
 });
-$("refreshBtn").addEventListener("click",fetchHistory);
+$("refreshBtn").addEventListener("click",()=>fetchHistory(true));
 $("chartTf").addEventListener("change",()=>{
  analyzeAll();renderChart();
 });
@@ -1583,9 +1584,20 @@ $("importFile").addEventListener("change",async e=>{
 
 function autoRefresh(){
  clearInterval(state.timer);
- state.timer=setInterval(()=>{pollLiveQuote();},QUOTE_POLL_MS);
+ clearInterval(state.candleTimer);
+ clearInterval(state.historyTimer);
+ state.timer=setInterval(()=>{
+  pollLiveQuote();
+ },QUOTE_POLL_MS);
+ state.candleTimer=setInterval(()=>{
+  pollLatestCandle();
+ },CANDLE_POLL_MS);
+ state.historyTimer=setInterval(()=>{
+  if(state.loading)return;
+  log("Автообновление: полная история MOEX ISS.");
+  fetchHistory(true);
+ },HISTORY_REFRESH_MS);
  pollLiveQuote();
- setInterval(()=>{pollLatestCandle();},CANDLE_POLL_MS);
 }
 window.addEventListener("resize",()=>{
  if($("page-chart").classList.contains("active"))renderChart();
