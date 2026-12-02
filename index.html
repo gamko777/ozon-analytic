@@ -219,6 +219,15 @@ th{color:var(--muted);font-weight:normal}
   </div>
 
   <canvas id="chart" width="900" height="440"></canvas>
+  <div class="row" style="margin-top:8px">
+   <span class="muted">МАСШТАБ ГРАФИКА</span>
+   <div class="row">
+    <button id="chartZoomOut" class="small">−</button>
+    <span class="pill" id="chartZoomLabel">100%</span>
+    <button id="chartZoomIn" class="small">+</button>
+    <button id="chartZoomReset" class="small">Сброс</button>
+   </div>
+  </div>
   <div class="muted" id="chartInfo">Heikin Ashi. Жёлтая линия — последняя цена MOEX ISS.</div>
  </div>
 
@@ -359,7 +368,7 @@ th{color:var(--muted);font-weight:normal}
 <script>
  const $=id=>document.getElementById(id);
 const STORE="sniper_ai_30_state";
-const VERSION=4;
+const VERSION=5;
 const DELAY=20*60*1000;
 const REFRESH=60*1000;
 const MAX_FRESH_AGE=DELAY+2*REFRESH;
@@ -377,7 +386,8 @@ const TF=[
 const state={
  ticker:"TGLD",data:[],lastPrice:null,lastTime:null,
  loading:false,timer:null,auto:false,
- autoIntervals:{1:true,5:true,15:true,30:true,60:true,120:true,240:true,1440:true},
+ autoIntervals:{ha:{1:true,5:true,15:true,30:true,60:true,120:true,240:true,1440:true},renko:{1:true,5:true,15:true,30:true,60:true,120:true,240:true,1440:true}},
+ chartZoom:100,
  selectedTf:15,accounts:{},trades:[],
  marketStatus:"",soundEnabled:true,voiceEnabled:true,audioContext:null,
  forecasts:[],forecast:null,lastForecastKey:"",
@@ -489,14 +499,14 @@ function account(tf,strategy="ha"){
  if(!a.lastKey)a.lastKey="";
  return a;
 }
-function save(){
+ function save(){
  try{
   const payload={
    version:VERSION,ticker:state.ticker,
    accounts:state.accounts,
    trades:state.trades.slice(0,500),
    forecasts:state.forecasts.slice(0,300),
-   auto:state.auto,autoIntervals:state.autoIntervals,
+   auto:state.auto,autoIntervals:state.autoIntervals,chartZoom:state.chartZoom,
    soundEnabled:state.soundEnabled,voiceEnabled:state.voiceEnabled,
    chartMode:state.chartMode,tradeMode:state.tradeMode,
    renko:state.renko
@@ -507,6 +517,17 @@ function save(){
   $("storageInfo").textContent="Не удалось сохранить: "+e.message;
   log("Ошибка сохранения: "+e.message);
  }
+}
+function normalizeAutoIntervals(source){
+ const result={ha:{},renko:{}};
+ ["ha","renko"].forEach(strategy=>TF.forEach(tf=>{result[strategy][tf.id]=true;}));
+ if(!source||typeof source!=="object")return result;
+ if(source.ha||source.renko){
+  ["ha","renko"].forEach(strategy=>TF.forEach(tf=>{
+   if(typeof source[strategy]?.[tf.id]==="boolean")result[strategy][tf.id]=source[strategy][tf.id];
+  }));
+ }else TF.forEach(tf=>{if(typeof source[tf.id]==="boolean"){result.ha[tf.id]=source[tf.id];result.renko[tf.id]=source[tf.id];}});
+ return result;
 }
 function loadSaved(){
  try{
@@ -533,12 +554,8 @@ function loadSaved(){
   }
 
   state.auto=p.auto===true;
-  if(p.autoIntervals&&typeof p.autoIntervals==="object"){
-   TF.forEach(tf=>{
-    if(typeof p.autoIntervals[tf.id]==="boolean")
-     state.autoIntervals[tf.id]=p.autoIntervals[tf.id];
-   });
-  }
+  state.autoIntervals=normalizeAutoIntervals(p.autoIntervals);
+  if(Number.isFinite(Number(p.chartZoom)))state.chartZoom=Math.max(50,Math.min(250,Number(p.chartZoom)));
   if(typeof p.soundEnabled==="boolean")state.soundEnabled=p.soundEnabled;
   if(typeof p.voiceEnabled==="boolean")state.voiceEnabled=p.voiceEnabled;
   if(p.chartMode==="ha"||p.chartMode==="renko")state.chartMode=p.chartMode;
@@ -981,7 +998,7 @@ function renderForecast(){
   state.forecasts=state.forecasts.slice(0,300);save();
  }
 }
-function checkForecastArchive(){
+ function checkForecastArchive(){
  const d=dataFor(Number($("chartTf").value));if(!d.length)return;
  const byTime=new Map(d.map((c,i)=>[c.time,{c,i}]));
  state.forecasts.forEach(f=>{
@@ -1034,13 +1051,16 @@ function renderChart(){
  const visible=Math.max(20,Math.min(500,Number(state.renko.visible)||100));
  let d,brickSize=0;
  if(mode==="renko"){
-  const r=buildRenko(tf);d=r.bricks.slice(-visible);brickSize=r.size;
+  const r=buildRenko(tf);
+  const displayCount=Math.max(20,Math.min(500,Math.round(visible*state.chartZoom/100)));
+  d=r.bricks.slice(-displayCount);brickSize=r.size;
   $("renkoSettings").classList.remove("hide");
   $("chartHAMode").classList.remove("active");
   $("chartRenkoMode").classList.add("active");
   $("renkoSizeInfo").textContent="Размер кирпича: "+price(brickSize)+" ₽";
  }else{
-  d=completedData(tf).slice(-90);
+  const displayCount=Math.max(20,Math.min(500,Math.round(90*state.chartZoom/100)));
+  d=completedData(tf).slice(-displayCount);
   $("renkoSettings").classList.add("hide");
   $("chartHAMode").classList.add("active");
   $("chartRenkoMode").classList.remove("active");
@@ -1123,6 +1143,7 @@ function renderChart(){
   if(t.side==="SELL")ctx.fillText((t.profit>=0?"+":"")+price(t.profit)+" ₽",x,yy+34);
  });
  ctx.textAlign="left";
+ $("chartZoomLabel").textContent=state.chartZoom+"%";
  $("chartInfo").textContent=state.ticker+" · "+
   (TF.find(x=>x.min===tf)?.name||tf)+" · "+
   (mode==="renko"?"RENKO · кирпич "+price(brickSize)+" ₽":"HEIKIN ASHI")+
@@ -1130,15 +1151,16 @@ function renderChart(){
 }
 
 function renderAutoIntervals(){
+ const strategy=state.tradeMode;
  $("autoIntervals").innerHTML=TF.map(tf=>
-  `<label class="interval-option"><input type="checkbox" data-auto-tf="${tf.id}" ${state.autoIntervals[tf.id]!==false?"checked":""}>${tf.name}</label>`
+  `<label class="interval-option"><input type="checkbox" data-auto-tf="${tf.id}" ${state.autoIntervals[strategy][tf.id]!==false?"checked":""}>${tf.name}</label>`
  ).join("");
  $("autoIntervals").querySelectorAll("[data-auto-tf]").forEach(input=>{
   input.addEventListener("change",()=>{
    const id=Number(input.dataset.autoTf);
-   state.autoIntervals[id]=input.checked;
+   state.autoIntervals[strategy][id]=input.checked;
    save();
-   log("Автоторговля "+(TF.find(x=>x.id===id)?.name||id)+
+   log(strategyName(strategy)+" · автоторговля "+(TF.find(x=>x.id===id)?.name||id)+
     ": "+(input.checked?"новые BUY разрешены":"новые BUY запрещены"));
   });
  });
@@ -1315,7 +1337,7 @@ function processAutoTrades(){
     return;
    }
    /* Разрешение интервала относится к новым BUY. */
-   if(!state.autoIntervals[id])return;
+   if(!state.autoIntervals[strategy][id])return;
    if(!wasGreen&&isGreen){
     const q=Number($("quantity").value);
     if(!Number.isInteger(q)||q<1){
@@ -1376,7 +1398,7 @@ function populateRenkoSettings(){
 }
 function applyRenkoSettings(){
  readRenkoSettings();
- $("renkoBrickSize").disabled=state.renko.method!=="manual";
+ $("renkoBrickSize").disabled=$("renkoMethod").value!=="manual";
  const r=buildRenko(Number($("chartTf").value));
  $("renkoSizeInfo").textContent="Размер кирпича: "+price(r.size)+" ₽";
  log("Настройки Renko применены. Размер кирпича: "+price(r.size)+" ₽. Кирпичей: "+r.bricks.length+".");
@@ -1405,6 +1427,13 @@ $("refreshBtn").addEventListener("click",fetchHistory);
 $("chartTf").addEventListener("change",()=>{
  analyzeAll();renderChart();
 });
+function changeChartZoom(delta){
+ state.chartZoom=Math.max(50,Math.min(250,state.chartZoom+delta));
+ save();renderChart();
+}
+$("chartZoomOut").addEventListener("click",()=>changeChartZoom(-25));
+$("chartZoomIn").addEventListener("click",()=>changeChartZoom(25));
+$("chartZoomReset").addEventListener("click",()=>{state.chartZoom=100;save();renderChart();});
 $("tradeTf").addEventListener("change",renderTrade);
 $("chartHAMode").addEventListener("click",()=>setChartMode("ha"));
 $("chartRenkoMode").addEventListener("click",()=>setChartMode("renko"));
@@ -1447,7 +1476,7 @@ $("exportBtn").addEventListener("click",()=>{
  escapeJSONDownload({
   version:VERSION,accounts:state.accounts,trades:state.trades,
   forecasts:state.forecasts,ticker:state.ticker,auto:state.auto,
-  autoIntervals:state.autoIntervals,
+  autoIntervals:state.autoIntervals,chartZoom:state.chartZoom,
   chartMode:state.chartMode,tradeMode:state.tradeMode,renko:state.renko
  },"sniper-ai-3-backup.json");
 });
@@ -1462,9 +1491,8 @@ $("importFile").addEventListener("change",async e=>{
   if(Array.isArray(p.forecasts))state.forecasts=p.forecasts;
   if(p.ticker)state.ticker=p.ticker;
   if(typeof p.auto==="boolean")state.auto=p.auto;
-  if(p.autoIntervals)TF.forEach(tf=>{
-   if(typeof p.autoIntervals[tf.id]==="boolean")state.autoIntervals[tf.id]=p.autoIntervals[tf.id];
-  });
+  if(p.autoIntervals)state.autoIntervals=normalizeAutoIntervals(p.autoIntervals);
+  if(Number.isFinite(Number(p.chartZoom)))state.chartZoom=Math.max(50,Math.min(250,Number(p.chartZoom)));
   if(p.renko)state.renko={...state.renko,...p.renko};
   if(p.chartMode==="ha"||p.chartMode==="renko")state.chartMode=p.chartMode;
   if(p.tradeMode==="ha"||p.tradeMode==="renko")state.tradeMode=p.tradeMode;
