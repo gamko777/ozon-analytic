@@ -127,7 +127,7 @@ th{color:var(--muted);font-weight:normal}
    <button class="primary" id="loadBtn">Загрузить</button>
   </div>
   <div class="muted" id="dataInfo" style="margin-top:9px">
-   Данные загружаются только из MOEX ISS. Задержка данных MOEX 20 минут. Проверка новой свечи каждую секунду.
+   Данные загружаются только из MOEX ISS. Задержка данных MOEX 20 минут. Проверка новой свечи каждую минуту.
   </div>
  </div>
 
@@ -370,7 +370,7 @@ th{color:var(--muted);font-weight:normal}
 const STORE="sniper_ai_30_state";
 const VERSION=5;
 const DELAY=20*60*1000;
-const REFRESH=1000;
+const REFRESH=60*1000;
 // Сохраняем прежний допуск свежести: 20 минут задержки + 2 минуты допуска.
 const MAX_FRESH_AGE=DELAY+2*60*1000;
 const HORIZON=15;
@@ -763,7 +763,7 @@ function analyze(data){
 /* ---------------- RENKO ENGINE ---------------- */
 
 /* ATR Уайлдера по выбранной глубине истории. */
-function calculateATR(data,period){
+ function calculateATR(data,period){
  if(!data||data.length<period+1)return 0;
  const trs=[];
  for(let i=1;i<data.length;i++){
@@ -896,7 +896,7 @@ function analyzeAll(){
  $("connection").className="pill "+(state.dataError||marketOpen&&!fresh?"warn":"good");
  $("dataInfo").textContent=state.ticker+" · "+state.data.length+
   " свечей · Последняя: "+fmtTime(last.time)+
-  " · MOEX ISS · Задержка 20 минут · Проверка новой свечи каждую секунду · "+
+  " · MOEX ISS · Задержка 20 минут · Проверка новой свечи каждую минуту · "+
   (marketOpen?"сессия открыта":"сессия закрыта");
  $("diagnostics").innerHTML="MOEX ISS: "+(state.dataError?"ошибка":
   marketOpen?(fresh?"данные свежие":"требуется обновление"):"торговая сессия закрыта")+
@@ -904,7 +904,7 @@ function analyzeAll(){
   "<br>Свечей: "+state.data.length+
   "<br>Возраст последней свечи: "+Math.max(0,Math.round(age/60000))+
   " мин · порог "+(MAX_FRESH_AGE/60000)+" мин"+
-  "<br>Проверка новой свечи: каждую секунду · Задержка: 20 минут";
+  "<br>Проверка новой свечи: каждую минуту · Задержка: 20 минут";
 
  state.analysis={};
  TF.forEach(tf=>state.analysis[tf.id]=analyze(dataFor(tf.min)));
@@ -1351,13 +1351,14 @@ function autoSignalKey(x,strategy){
 function findAutoCursor(series,lastKey,strategy){
  if(!lastKey)return -1;
  for(let i=0;i<series.length;i++)if(autoSignalKey(series[i],strategy)===lastKey)return i;
- const parts=String(lastKey).split("|");
- if(parts.length>=4){
-  const oldTime=parts[0],oldClose=parts[1],oldColor=parts[3];
-  for(let i=0;i<series.length;i++){
-   const x=series[i],color=getStrategyColor(x,strategy)?"G":"R";
-   if(String(x.time||x.end||"")===oldTime&&String(x.close??x.haClose)===oldClose&&color===oldColor)return i;
-  }
+ const parts=String(lastKey).split("|"),prefix=parts[0],oldTime=parts[1];
+ if(!oldTime)return -1;
+ const oldColor=prefix==="R"?parts[3]:parts[4];
+ for(let i=0;i<series.length;i++){
+  const x=series[i],color=getStrategyColor(x,strategy)?"G":"R";
+  if(String(x.time||x.end||"")!==oldTime||color!==oldColor)continue;
+  if(prefix==="R"&&String(x.close)===parts[2])return i;
+  if(prefix==="H"&&String(x.haOpen)===parts[2]&&String(x.haClose)===parts[3])return i;
  }
  return -1;
 }
