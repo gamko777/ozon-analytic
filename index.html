@@ -127,7 +127,7 @@ th{color:var(--muted);font-weight:normal}
    <button class="primary" id="loadBtn">Загрузить</button>
   </div>
   <div class="muted" id="dataInfo" style="margin-top:9px">
-   Данные загружаются только из MOEX ISS. Задержка данных MOEX 20 минут. Проверка новой свечи каждую минуту.
+   Данные и котировки получаются напрямую из MOEX ISS. Без дополнительной задержки со стороны приложения.
   </div>
  </div>
 
@@ -311,7 +311,7 @@ th{color:var(--muted);font-weight:normal}
    <button class="primary" id="buyBtn">ВИРТУАЛЬНЫЙ BUY</button>
    <button class="danger" id="sellBtn">ВИРТУАЛЬНЫЙ SELL</button>
   </div>
-  <div class="muted" id="tradeMessage">Операции выполняются только виртуально. Используется последняя доступная цена MOEX ISS после проверки задержки 20 минут.</div>
+  <div class="muted" id="tradeMessage">Операции выполняются только виртуально. Используется последняя полученная котировка MOEX ISS. Искусственная задержка и возрастной блок отсутствуют.</div>
   <hr>
   <div class="row"><span class="muted">Звуковое сопровождение</span><button id="soundBtn" class="small primary">ЗВУК: ВКЛ</button></div>
   <div class="row" style="margin-top:7px"><span class="muted">Голосовые объявления BUY / SELL</span><button id="voiceBtn" class="small primary">ГОЛОС: ВКЛ</button></div>
@@ -369,10 +369,8 @@ th{color:var(--muted);font-weight:normal}
  const $=id=>document.getElementById(id);
 const STORE="sniper_ai_30_state";
 const VERSION=5;
-const DELAY=20*60*1000;
-const REFRESH=60*1000;
-// Сохраняем прежний допуск свежести: 20 минут задержки + 2 минуты допуска.
-const MAX_FRESH_AGE=DELAY+2*60*1000;
+const QUOTE_POLL_MS=1000;
+const CANDLE_POLL_MS=5000;
 const HORIZON=15;
 const MAX_HISTORY_PAGES=240;
 const PAGE_SIZE=500;
@@ -385,7 +383,7 @@ const TF=[
 ];
 
 const state={
- ticker:"TGLD",data:[],lastPrice:null,lastTime:null,
+ ticker:"TGLD",data:[],lastPrice:null,lastTime:null,liveCandle:null,lastQuoteTime:null,
  loading:false,timer:null,auto:false,
  autoIntervals:{ha:{1:true,5:true,15:true,30:true,60:true,120:true,240:true,1440:true},renko:{1:true,5:true,15:true,30:true,60:true,120:true,240:true,1440:true}},
  chartZoom:100,
@@ -581,11 +579,52 @@ function moexURL(ticker,from,start){
   "&interval=1&start="+start+"&limit="+PAGE_SIZE+
   "&iss.reverse=1&iss.meta=off";
 }
-let latestPollBusy=false,lastPollErrorLog=0;
+let latestPollBusy=false,lastPollErrorLog=0,quotePollBusy=false,lastQuoteErrorLog=0;
 function latestCandleURL(ticker){
  return "https://iss.moex.com/iss/engines/stock/markets/shares/securities/"+
   encodeURIComponent(ticker)+"/candles.json?from="+dateFromDays(3)+
   "&interval=1&start=0&limit=5&iss.reverse=1&iss.meta=off";
+}
+async function pollLiveQuote(){
+ if(quotePollBusy||!state.ticker)return;
+ quotePollBusy=true;
+ try{
+  const ticker=state.ticker;
+  const url="https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQBR/securities/"+
+   encodeURIComponent(ticker)+".json?iss.meta=off";
+  const json=await fetchJSON(url);
+  if(ticker!==state.ticker)return;
+  const block=json.marketdata;
+  if(!block?.data?.length)return;
+  const cols=block.columns||[],row=block.data[0];
+  const ix=cols.indexOf("LAST");
+  if(ix<0)return;
+  const last=Number(row[ix]);
+  if(!Number.isFinite(last)||last<=0)return;
+  const old=state.lastPrice;
+  state.lastPrice=last;
+  state.lastQuoteTime=new Date().toISOString();
+  $("mainPrice").textContent=price(last);
+  $("priceTime").textContent="Цена MOEX · обновлено: "+new Date().toLocaleTimeString("ru-RU");
+  $("tickerInfo").textContent=state.ticker;
+  if(isMarketOpen()){
+   const minute=Math.floor(Date.now()/60000)*60000;
+   const minuteISO=new Date(minute).toISOString();
+   let base=state.liveCandle;
+   if(!base||parseTime(base.time)!==minute){
+    const prev=state.data[state.data.length-1];
+    const opening=prev?.close||old||last;
+    base={time:minuteISO,end:new Date(minute+60000).toISOString(),
+     open:opening,high:Math.max(opening,last),low:Math.min(opening,last),
+     close:last,volume:0};
+   }else base={...base,high:Math.max(base.high,last),low:Math.min(base.low,last),close:last};
+   state.liveCandle=base;
+  }
+  if($("page-chart").classList.contains("active"))renderChart();
+ }catch(e){
+  const now=Date.now();
+  if(now-lastQuoteErrorLog>60000){log("Текущая котировка MOEX: "+e.message);lastQuoteErrorLog=now;}
+ }finally{quotePollBusy=false;}
 }
 async function pollLatestCandle(){
  if(latestPollBusy||state.loading||!state.ticker||!state.data.length)return;
@@ -601,7 +640,7 @@ async function pollLatestCandle(){
   if(!rows.length)return;
   rows.sort((a,b)=>parseTime(b.end||b.time)-parseTime(a.end||a.time));
   const latest=rows[0],latestEnd=parseTime(latest.end||latest.time);
-  if(!Number.isFinite(latestEnd)||latestEnd>Date.now()-DELAY)return;
+  if(!Number.isFinite(latestEnd))return;
   const stored=state.data[state.data.length-1],storedEnd=parseTime(stored.end||stored.time);
   if(latestEnd>storedEnd&&!state.loading){log("MOEX: обнаружена новая доступная свеча. Обновляю данные.");await fetchHistory();}
  }catch(e){
@@ -654,9 +693,7 @@ async function fetchHistory(){
   }
   if(pages>=MAX_HISTORY_PAGES&&oldestSeen>fromTime)
    throw Error("Достигнут предел загрузки истории. История не считается полной.");
-  const cutoff=Date.now()-DELAY;
-  rows=rows.filter(x=>parseTime(x.time)>=fromTime&&
-   parseTime(x.end||x.time)<=cutoff);
+  rows=rows.filter(x=>parseTime(x.time)>=fromTime);
   const merged=new Map();
   if(!full)state.data.forEach(x=>merged.set(x.time,x));
   rows.forEach(x=>merged.set(x.time,x));
@@ -705,10 +742,10 @@ function aggregate(data,minutes){
 }
 function dataFor(tf){return aggregate(state.data,tf)}
 function completedData(tf){
- const cutoff=Date.now()-DELAY;
+ const now=Date.now();
  return dataFor(tf).filter(c=>{
   const end=parseTime(c.end||c.time);
-  return Number.isFinite(end)&&end<=cutoff;
+  return Number.isFinite(end)&&end<=now;
  });
 }
 function ema(values,period){
@@ -743,7 +780,7 @@ function heikin(data){
  });
 }
 function analyze(data){
- if(data.length<35)return {trend:"WAIT",score:0,rsi:50,reason:"Недостаточно свечей"};
+  if(data.length<35)return {trend:"WAIT",score:0,rsi:50,reason:"Недостаточно свечей"};
  const ha=heikin(data),cl=data.map(x=>x.close);
  const fast=ema(cl,9),slow=ema(cl,21),last=data.length-1,rr=rsi(cl);
  const slope=(fast[last]-fast[Math.max(0,last-5)])/Math.max(cl[last],.00001)*100;
@@ -878,33 +915,30 @@ function strategyName(s){return s==="renko"?"RENKO":"HEIKIN ASHI";}
 function analyzeAll(){
  if(!state.data.length)return;
  const last=state.data[state.data.length-1];
- state.lastPrice=last.close;state.lastTime=last.time;
- const age=Date.now()-parseTime(last.end||last.time);
+ if(!Number.isFinite(state.lastPrice))state.lastPrice=last.close;
+ state.lastTime=last.time;
  const marketOpen=isMarketOpen();
- const fresh=Number.isFinite(age)&&age>=-60000&&age<=MAX_FRESH_AGE&&!state.dataError;
- const usable=!!last&&!state.dataError&&(!marketOpen||fresh);
- const autoUsable=marketOpen&&fresh;
+ const usable=!!last&&!state.dataError;
+ const autoUsable=marketOpen&&usable;
 
  $("mainPrice").textContent=price(last.close);
  $("priceTime").textContent="Последняя свеча МСК: "+fmtTime(last.time);
  $("tickerInfo").textContent=state.ticker;
  $("freshStatus").textContent=state.dataError?"ОШИБКА MOEX":
-  marketOpen?(fresh?"ДАННЫЕ СВЕЖИЕ":"УСТАРЕВШИЕ ДАННЫЕ"):"РЫНОК ЗАКРЫТ";
- $("freshStatus").className="pill "+(state.dataError||marketOpen&&!fresh?"warn":"good");
+  marketOpen?"MOEX: ПОЛУЧЕНИЕ ДАННЫХ":"РЫНОК ЗАКРЫТ";
+ $("freshStatus").className="pill "+(state.dataError?"warn":"good");
  $("connection").textContent=state.dataError?"MOEX: ошибка":
-  marketOpen?(fresh?"MOEX: задержка 20 мин":"MOEX: устаревшие данные"):"MOEX: рынок закрыт";
- $("connection").className="pill "+(state.dataError||marketOpen&&!fresh?"warn":"good");
+  marketOpen?"MOEX ISS: подключено":"MOEX: рынок закрыт";
+ $("connection").className="pill "+(state.dataError?"warn":"good");
  $("dataInfo").textContent=state.ticker+" · "+state.data.length+
-  " свечей · Последняя: "+fmtTime(last.time)+
-  " · MOEX ISS · Задержка 20 минут · Проверка новой свечи каждую минуту · "+
+  " свечей · Последняя свеча: "+fmtTime(last.time)+
+  " · MOEX ISS · цена проверяется каждую секунду · свечи каждые 5 секунд · "+
   (marketOpen?"сессия открыта":"сессия закрыта");
- $("diagnostics").innerHTML="MOEX ISS: "+(state.dataError?"ошибка":
-  marketOpen?(fresh?"данные свежие":"требуется обновление"):"торговая сессия закрыта")+
+ $("diagnostics").innerHTML="MOEX ISS: "+(state.dataError?"ошибка":"подключено")+
   "<br>Статус торгов TQBR: "+(state.marketStatus||"по расписанию")+
-  "<br>Свечей: "+state.data.length+
-  "<br>Возраст последней свечи: "+Math.max(0,Math.round(age/60000))+
-  " мин · порог "+(MAX_FRESH_AGE/60000)+" мин"+
-  "<br>Проверка новой свечи: каждую минуту · Задержка: 20 минут";
+  "<br>Свечей истории: "+state.data.length+
+  "<br>Последняя цена: "+(state.lastPrice?price(state.lastPrice):"—")+
+  "<br>Опрос цены: каждую секунду · свечей: каждые 5 секунд · без искусственной задержки";
 
  state.analysis={};
  TF.forEach(tf=>state.analysis[tf.id]=analyze(dataFor(tf.min)));
@@ -919,9 +953,8 @@ function analyzeAll(){
   (gold===future.direction?"СОВПАДЕНИЕ":"РАСХОЖДЕНИЕ"):"НЕДОСТАТОЧНО";
 
  let decision="WAIT",reason="Недостаточно подтверждений или данных.";
- if(!usable)reason="Данные MOEX недоступны или не прошли проверку свежести. Торговые операции заблокированы.";
+ if(!usable)reason="Данные MOEX недоступны. Проверьте соединение.";
  else if(!marketOpen)reason="Биржа закрыта. Автоматическая торговля приостановлена.";
- else if(!fresh)reason="Последняя свеча старше допустимого периода. Автоматические операции заблокированы.";
  else if(future&&gold===future.direction&&gold!=="SIDE"){
   decision=gold;reason="GOLD и FUTURE VISION показывают одно направление. Это не гарантия результата.";
  }else if(future&&gold!==future.direction)reason="Движки расходятся. Сигнал не подтверждён.";
@@ -929,7 +962,7 @@ function analyzeAll(){
 
  $("decision").textContent=decision==="UP"?"BUY":decision==="DOWN"?"SELL":"WAIT";
  $("decision").style.color=decision==="UP"?"var(--green)":decision==="DOWN"?"var(--red)":"var(--orange)";
- $("decisionStatus").textContent=!usable?"НЕТ СВЕЖИХ ДАННЫХ":!marketOpen?"РЫНОК ЗАКРЫТ":!fresh?"НЕТ СВЕЖИХ ДАННЫХ":"АНАЛИЗ";
+ $("decisionStatus").textContent=!usable?"НЕТ ДАННЫХ":!marketOpen?"РЫНОК ЗАКРЫТ":"АНАЛИЗ";
  $("decisionText").textContent=reason;
 
  renderTimeframes();
@@ -1089,7 +1122,8 @@ function renderChart(){
   $("renkoSizeInfo").textContent="Размер кирпича: "+price(brickSize)+" ₽";
  }else{
   const displayCount=Math.max(20,Math.min(500,Math.round(90*state.chartZoom/100)));
-  d=completedData(tf).slice(-displayCount);
+  const chartData=state.liveCandle?[...state.data,state.liveCandle]:state.data;
+  d=aggregate(chartData,tf).slice(-displayCount);
   $("renkoSettings").classList.add("hide");
   $("chartHAMode").classList.add("active");
   $("chartRenkoMode").classList.remove("active");
@@ -1239,10 +1273,8 @@ function renderTrade(){
 }
 function trade(side,tf,qty,automatic=false,signalCandle=null,strategy=state.tradeMode){
  const a=account(tf,strategy),p=state.lastPrice,last=state.data[state.data.length-1];
- const age=last?Date.now()-parseTime(last.end||last.time):Infinity;
  const marketOpen=isMarketOpen();
- const fresh=Number.isFinite(age)&&age>=-60000&&age<=MAX_FRESH_AGE&&!state.dataError;
- if(!Number.isFinite(p)||p<=0||!last||state.dataError||(marketOpen&&!fresh)){
+ if(!Number.isFinite(p)||p<=0||!last||state.dataError){
   if(!automatic)$("tradeMessage").textContent="Операция заблокирована: нет проверенной цены MOEX.";
   log("Виртуальная операция заблокирована: цена MOEX не прошла проверку.");
   return false;
@@ -1551,7 +1583,9 @@ $("importFile").addEventListener("change",async e=>{
 
 function autoRefresh(){
  clearInterval(state.timer);
- state.timer=setInterval(()=>{pollLatestCandle();},REFRESH);
+ state.timer=setInterval(()=>{pollLiveQuote();},QUOTE_POLL_MS);
+ pollLiveQuote();
+ setInterval(()=>{pollLatestCandle();},CANDLE_POLL_MS);
 }
 window.addEventListener("resize",()=>{
  if($("page-chart").classList.contains("active"))renderChart();
