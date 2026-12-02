@@ -127,7 +127,7 @@ th{color:var(--muted);font-weight:normal}
    <button class="primary" id="loadBtn">Загрузить</button>
   </div>
   <div class="muted" id="dataInfo" style="margin-top:9px">
-   Данные загружаются только из MOEX ISS. Задержка данных MOEX 20 минут. Обновление каждую минуту.
+   Данные загружаются только из MOEX ISS. Задержка данных MOEX 20 минут. Проверка новой свечи каждую секунду.
   </div>
  </div>
 
@@ -370,8 +370,9 @@ th{color:var(--muted);font-weight:normal}
 const STORE="sniper_ai_30_state";
 const VERSION=5;
 const DELAY=20*60*1000;
-const REFRESH=60*1000;
-const MAX_FRESH_AGE=DELAY+2*REFRESH;
+const REFRESH=1000;
+// Сохраняем прежний допуск свежести: 20 минут задержки + 2 минуты допуска.
+const MAX_FRESH_AGE=DELAY+2*60*1000;
 const HORIZON=15;
 const MAX_HISTORY_PAGES=240;
 const PAGE_SIZE=500;
@@ -579,6 +580,34 @@ function moexURL(ticker,from,start){
   encodeURIComponent(ticker)+"/candles.json?from="+from+
   "&interval=1&start="+start+"&limit="+PAGE_SIZE+
   "&iss.reverse=1&iss.meta=off";
+}
+let latestPollBusy=false,lastPollErrorLog=0;
+function latestCandleURL(ticker){
+ return "https://iss.moex.com/iss/engines/stock/markets/shares/securities/"+
+  encodeURIComponent(ticker)+"/candles.json?from="+dateFromDays(3)+
+  "&interval=1&start=0&limit=5&iss.reverse=1&iss.meta=off";
+}
+async function pollLatestCandle(){
+ if(latestPollBusy||state.loading||!state.ticker||!state.data.length)return;
+ latestPollBusy=true;
+ try{
+  const ticker=state.ticker,json=await fetchJSON(latestCandleURL(ticker));
+  if(ticker!==state.ticker)return;
+  const block=json.candles;if(!block?.data?.length)return;
+  const c=block.columns||[];
+  const ix={open:c.indexOf("open"),close:c.indexOf("close"),high:c.indexOf("high"),low:c.indexOf("low"),begin:c.indexOf("begin"),end:c.indexOf("end"),volume:c.indexOf("volume")};
+  if([ix.open,ix.close,ix.high,ix.low,ix.begin].some(x=>x<0))throw Error("Неизвестная структура последней свечи MOEX ISS.");
+  const rows=block.data.map(r=>({time:r[ix.begin],end:ix.end>=0?r[ix.end]:null,open:Number(r[ix.open]),close:Number(r[ix.close]),high:Number(r[ix.high]),low:Number(r[ix.low]),volume:ix.volume>=0?num(r[ix.volume]):0})).filter(x=>Number.isFinite(parseTime(x.time))&&[x.open,x.close,x.high,x.low].every(Number.isFinite));
+  if(!rows.length)return;
+  rows.sort((a,b)=>parseTime(b.end||b.time)-parseTime(a.end||a.time));
+  const latest=rows[0],latestEnd=parseTime(latest.end||latest.time);
+  if(!Number.isFinite(latestEnd)||latestEnd>Date.now()-DELAY)return;
+  const stored=state.data[state.data.length-1],storedEnd=parseTime(stored.end||stored.time);
+  if(latestEnd>storedEnd&&!state.loading){log("MOEX: обнаружена новая доступная свеча. Обновляю данные.");await fetchHistory();}
+ }catch(e){
+  const now=Date.now();
+  if(now-lastPollErrorLog>60000){log("Проверка последней свечи MOEX: "+e.message);lastPollErrorLog=now;}
+ }finally{latestPollBusy=false;}
 }
 async function fetchHistory(){
  if(state.loading)return;
@@ -867,7 +896,7 @@ function analyzeAll(){
  $("connection").className="pill "+(state.dataError||marketOpen&&!fresh?"warn":"good");
  $("dataInfo").textContent=state.ticker+" · "+state.data.length+
   " свечей · Последняя: "+fmtTime(last.time)+
-  " · MOEX ISS · Задержка 20 минут · Обновление каждую минуту · "+
+  " · MOEX ISS · Задержка 20 минут · Проверка новой свечи каждую секунду · "+
   (marketOpen?"сессия открыта":"сессия закрыта");
  $("diagnostics").innerHTML="MOEX ISS: "+(state.dataError?"ошибка":
   marketOpen?(fresh?"данные свежие":"требуется обновление"):"торговая сессия закрыта")+
@@ -875,7 +904,7 @@ function analyzeAll(){
   "<br>Свечей: "+state.data.length+
   "<br>Возраст последней свечи: "+Math.max(0,Math.round(age/60000))+
   " мин · порог "+(MAX_FRESH_AGE/60000)+" мин"+
-  "<br>Обновление: каждую минуту · Задержка: 20 минут";
+  "<br>Проверка новой свечи: каждую секунду · Задержка: 20 минут";
 
  state.analysis={};
  TF.forEach(tf=>state.analysis[tf.id]=analyze(dataFor(tf.min)));
@@ -1149,8 +1178,7 @@ function renderChart(){
   (mode==="renko"?"RENKO · кирпич "+price(brickSize)+" ₽":"HEIKIN ASHI")+
   " · Жёлтая линия — цена MOEX · Метки — исполненные сделки.";
 }
-
-function renderAutoIntervals(){
+ function renderAutoIntervals(){
  const strategy=state.tradeMode;
  $("autoIntervals").innerHTML=TF.map(tf=>
   `<label class="interval-option"><input type="checkbox" data-auto-tf="${tf.id}" ${state.autoIntervals[strategy][tf.id]!==false?"checked":""}>${tf.name}</label>`
@@ -1314,37 +1342,54 @@ function announceTrade(t){
 /* Автоматическая торговля двумя стратегиями независимо.
    Используются только завершённые элементы.
    Каждая стратегия имеет собственный lastKey и свой счёт. */
-function processAutoTrades(){
- if(!state.auto)return;
+function autoSignalKey(x,strategy){
+ if(!x)return "";
+ const color=getStrategyColor(x,strategy)?"G":"R";
+ if(strategy==="renko")return "R|"+String(x.time||x.end||"")+"|"+String(x.close)+"|"+color;
+ return "H|"+String(x.time||x.end||"")+"|"+String(x.haOpen)+"|"+String(x.haClose)+"|"+color;
+}
+function findAutoCursor(series,lastKey,strategy){
+ if(!lastKey)return -1;
+ for(let i=0;i<series.length;i++)if(autoSignalKey(series[i],strategy)===lastKey)return i;
+ const parts=String(lastKey).split("|");
+ if(parts.length>=4){
+  const oldTime=parts[0],oldClose=parts[1],oldColor=parts[3];
+  for(let i=0;i<series.length;i++){
+   const x=series[i],color=getStrategyColor(x,strategy)?"G":"R";
+   if(String(x.time||x.end||"")===oldTime&&String(x.close??x.haClose)===oldClose&&color===oldColor)return i;
+  }
+ }
+ return -1;
+}
+function processAutoTrades(autoUsable=true){
+ if(!state.auto||!autoUsable)return;
+ if(!state.data.length||state.dataError||!Number.isFinite(state.lastPrice)||state.lastPrice<=0)return;
  ["ha","renko"].forEach(strategy=>{
   TF.forEach(tf=>{
-   const id=tf.min,a=account(id,strategy);
-   const series=getStrategySeries(strategy,id);
-   if(series.length<2)return;
-   const prev=series[series.length-2],last=series[series.length-1];
-   const wasGreen=getStrategyColor(prev,strategy);
-   const isGreen=getStrategyColor(last,strategy);
-   const key=String(last.time)+"|"+String(last.close??last.haClose)+"|"+series.length+"|"+(isGreen?"G":"R");
-   if(!key||a.lastKey===key)return;
-   a.lastKey=key;
-
-   if(!state.data.length||state.dataError||
-      !Number.isFinite(state.lastPrice)||state.lastPrice<=0)return;
-
-   /* Закрытие позиции работает даже при отключённом интервале. */
-   if(a.units){
-    if(wasGreen&&!isGreen)trade("SELL",id,a.units,true,last,strategy);
-    return;
-   }
-   /* Разрешение интервала относится к новым BUY. */
-   if(!state.autoIntervals[strategy][id])return;
-   if(!wasGreen&&isGreen){
-    const q=Number($("quantity").value);
-    if(!Number.isInteger(q)||q<1){
-     $("tradeMessage").textContent="Авто BUY "+tf.name+" заблокирован: укажи целое количество акций.";
-     return;
+   const id=tf.min,a=account(id,strategy),series=getStrategySeries(strategy,id);
+   if(!series.length)return;
+   let cursor=findAutoCursor(series,a.lastKey,strategy);
+   if(!a.lastKey||cursor<0){a.lastKey=autoSignalKey(series[series.length-1],strategy);return;}
+   for(let i=cursor+1;i<series.length;i++){
+    const previous=series[i-1],current=series[i];
+    const wasGreen=getStrategyColor(previous,strategy),isGreen=getStrategyColor(current,strategy);
+    if(a.units){
+     if(wasGreen&&!isGreen){
+      const sold=trade("SELL",id,a.units,true,current,strategy);
+      if(!sold)return;
+     }
+    }else if(!wasGreen&&isGreen&&state.autoIntervals?.[strategy]?.[id]!==false){
+     const q=Number($("quantity").value);
+     if(!Number.isInteger(q)||q<1){
+      $("tradeMessage").textContent="Авто BUY "+tf.name+" заблокирован: укажи целое количество акций.";
+     }else if(q*state.lastPrice>a.cash){
+      $("tradeMessage").textContent="Авто BUY "+tf.name+" пропущен: недостаточно виртуальных средств.";
+     }else{
+      const bought=trade("BUY",id,q,true,current,strategy);
+      if(!bought)return;
+     }
     }
-    trade("BUY",id,q,true,last,strategy);
+    a.lastKey=autoSignalKey(current,strategy);
    }
   });
  });
@@ -1505,9 +1550,7 @@ $("importFile").addEventListener("change",async e=>{
 
 function autoRefresh(){
  clearInterval(state.timer);
- state.timer=setInterval(()=>{
-  if(!state.loading)fetchHistory();
- },REFRESH);
+ state.timer=setInterval(()=>{pollLatestCandle();},REFRESH);
 }
 window.addEventListener("resize",()=>{
  if($("page-chart").classList.contains("active"))renderChart();
