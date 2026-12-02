@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="theme-color" content="#07111d">
-<title>SNIPER AI 3.0 — GOLD × FUTURE VISION</title>
+<title>SNIPER AI 3.0 — GOLD × FUTURE VISION × RENKO</title>
 <style>
 :root{
  --bg:#07111d;--panel:#101e2d;--panel2:#15283a;
@@ -61,10 +61,19 @@ th{color:var(--muted);font-weight:normal}
 .interval-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:9px}
 .interval-option{display:flex;align-items:center;justify-content:center;gap:5px;padding:9px 4px;border:1px solid var(--line);border-radius:8px;background:#0b1927;font-size:11px;color:var(--text)}
 .interval-option input{width:16px;height:16px;margin:0;accent-color:var(--green)}
+.mode-switch{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:10px 0}
+.mode-switch button{padding:12px 6px;font-weight:bold}
+.mode-switch button.active{background:#594719;border-color:var(--gold);color:#fff}
+.renko-settings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:10px}
+.renko-settings .field{min-width:0}
+.renko-settings input,.renko-settings select{width:100%}
+.setting-note{font-size:10px;color:var(--muted);line-height:1.45;margin-top:8px}
+.strategy-pill{display:inline-block;padding:4px 8px;border-radius:6px;background:#20364a;color:var(--cyan);font-size:10px}
 @media(max-width:390px){
  h1{font-size:16px}.price{font-size:22px}
  .panel{padding:10px}.grid{gap:6px}
  .interval-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .renko-settings{grid-template-columns:1fr 1fr}
 }
 </style>
 </head>
@@ -73,7 +82,7 @@ th{color:var(--muted);font-weight:normal}
  <div class="row">
   <div>
    <h1>SNIPER AI 3.0</h1>
-   <div class="sub">GOLD × FUTURE VISION · MOEX ISS · VIRTUAL ONLY</div>
+   <div class="sub">GOLD × FUTURE VISION × RENKO · MOEX ISS · VIRTUAL ONLY</div>
   </div>
   <span class="pill" id="connection">MOEX: ожидание</span>
  </div>
@@ -97,14 +106,14 @@ th{color:var(--muted);font-weight:normal}
    </div>
    <div style="text-align:right">
     <span class="pill" id="freshStatus">НЕТ ДАННЫХ</span>
-    <div class="muted" id="tickerInfo">OZON</div>
+    <div class="muted" id="tickerInfo">TGLD</div>
    </div>
   </div>
   <hr>
   <div class="row">
    <div class="field">
     <label>Тикер MOEX</label>
-    <input id="ticker" value="OZON" maxlength="12">
+    <input id="ticker" value="TGLD" maxlength="12">
    </div>
    <div class="field">
     <label>История</label>
@@ -118,7 +127,7 @@ th{color:var(--muted);font-weight:normal}
    <button class="primary" id="loadBtn">Загрузить</button>
   </div>
   <div class="muted" id="dataInfo" style="margin-top:9px">
-   Данные загружаются только из MOEX ISS. Для анализа используется задержка данных MOEX 20 минут. Обновление выполняется каждую минуту.
+   Данные загружаются только из MOEX ISS. Задержка данных MOEX 20 минут. Обновление каждую минуту.
   </div>
  </div>
 
@@ -126,14 +135,14 @@ th{color:var(--muted);font-weight:normal}
   <div class="metric"><span class="muted">GOLD · СИГНАЛ</span><strong id="goldSignal">ОЖИДАНИЕ</strong></div>
   <div class="metric"><span class="muted">FUTURE · СЦЕНАРИЙ</span><strong id="futureSignal">ОЖИДАНИЕ</strong></div>
   <div class="metric"><span class="muted">СОГЛАСОВАННОСТЬ</span><strong id="agreement">—</strong></div>
-  <div class="metric"><span class="muted">ВИРТУАЛЬНЫЙ РЕЗУЛЬТАТ</span><strong id="totalResult">0 ₽</strong></div>
+  <div class="metric"><span class="muted">ОБЩИЙ РЕЗУЛЬТАТ</span><strong id="totalResult">0 ₽</strong></div>
  </div>
 
  <div class="panel">
   <div class="row"><b>ЦЕНТР АНАЛИЗА</b><span class="pill" id="decisionStatus">НЕТ ДАННЫХ</span></div>
   <h2 id="decision" style="margin:12px 0;color:var(--orange)">ОЖИДАНИЕ АНАЛИЗА</h2>
   <div class="muted" id="decisionText">
-   GOLD анализирует текущее направление, FUTURE VISION ищет исторические аналоги. Итог не является гарантией результата.
+   GOLD анализирует направление, FUTURE VISION ищет исторические аналоги. Торговые сигналы HA и Renko работают независимо от согласованности этих модулей.
   </div>
  </div>
 
@@ -146,7 +155,7 @@ th{color:var(--muted);font-weight:normal}
 <section class="page" id="page-chart">
  <div class="panel">
   <div class="row">
-   <b>ГРАФИК HEIKIN ASHI / MOEX</b>
+   <b>ГРАФИК · MOEX ISS</b>
    <select id="chartTf">
     <option value="1">1 мин</option><option value="5">5 мин</option>
     <option value="15" selected>15 мин</option><option value="30">30 мин</option>
@@ -154,9 +163,65 @@ th{color:var(--muted);font-weight:normal}
     <option value="240">4 часа</option><option value="1440">1 день</option>
    </select>
   </div>
+
+  <div class="mode-switch">
+   <button id="chartHAMode" class="active">HEIKIN ASHI</button>
+   <button id="chartRenkoMode">RENKO</button>
+  </div>
+
+  <div id="renkoSettings" class="panel" style="background:#0b1927;margin:8px 0;padding:10px">
+   <div class="row">
+    <b>НАСТРОЙКИ RENKO</b>
+    <span class="strategy-pill">ВЛИЯЮТ НА СИГНАЛЫ</span>
+   </div>
+   <div class="renko-settings">
+    <div class="field">
+     <label>Размер кирпича</label>
+     <input id="renkoBrickSize" type="number" min="0.01" step="0.01" value="10">
+    </div>
+    <div class="field">
+     <label>Способ расчёта</label>
+     <select id="renkoMethod">
+      <option value="manual">Ручной размер</option>
+      <option value="atr" selected>Автоматически · ATR</option>
+     </select>
+    </div>
+    <div class="field">
+     <label>Период ATR</label>
+     <input id="renkoAtrPeriod" type="number" min="2" max="100" step="1" value="14">
+    </div>
+    <div class="field">
+     <label>Множитель ATR</label>
+     <input id="renkoAtrMultiplier" type="number" min="0.1" max="10" step="0.1" value="1">
+    </div>
+    <div class="field">
+     <label>Кирпичей на экране</label>
+     <input id="renkoVisible" type="number" min="20" max="500" step="10" value="100">
+    </div>
+    <div class="field">
+     <label>Глубина расчёта</label>
+     <select id="renkoDepth">
+      <option value="500">500 свечей</option>
+      <option value="1000">1 000 свечей</option>
+      <option value="3000" selected>3 000 свечей</option>
+      <option value="5000">5 000 свечей</option>
+      <option value="10000">10 000 свечей</option>
+     </select>
+    </div>
+   </div>
+   <div class="row" style="margin-top:9px">
+    <button id="applyRenko" class="primary small">Применить настройки</button>
+    <span class="muted" id="renkoSizeInfo">Размер кирпича: расчёт...</span>
+   </div>
+   <div class="setting-note">
+    Размер кирпича и ATR меняют построение Renko и моменты сигналов. Количество кирпичей меняет только отображение. Глубина расчёта может изменить историческую последовательность кирпичей. Уже исполненные виртуальные сделки не переписываются.
+   </div>
+  </div>
+
   <canvas id="chart" width="900" height="440"></canvas>
-  <div class="muted" id="chartInfo">Фактическая цена MOEX и сглаженные свечи Heikin Ashi.</div>
+  <div class="muted" id="chartInfo">Heikin Ashi. Жёлтая линия — последняя цена MOEX ISS.</div>
  </div>
+
  <div class="panel">
   <b>GOLD · ВОСЕМЬ ИНТЕРВАЛОВ</b>
   <div class="grid" id="timeframes" style="margin-top:10px"></div>
@@ -176,7 +241,7 @@ th{color:var(--muted);font-weight:normal}
   </div>
   <hr>
   <b>ОБЪЯСНЕНИЕ ПРОГНОЗА</b>
-  <p class="muted" id="forecastText">После загрузки истории программа найдёт неперекрывающиеся исторические аналоги и сравнит их последующее движение.</p>
+  <p class="muted" id="forecastText">После загрузки истории программа найдёт исторические аналоги и сравнит их последующее движение.</p>
   <div class="muted" id="matchInfo">Аналогов пока нет.</div>
  </div>
  <div class="panel">
@@ -187,17 +252,26 @@ th{color:var(--muted);font-weight:normal}
    <div class="metric"><span class="muted">СОВПАЛО</span><strong id="correctCount">0</strong></div>
    <div class="metric"><span class="muted">ТОЧНОСТЬ</span><strong id="accuracy">—</strong></div>
   </div>
-  <div class="muted">Точность считается только по прогнозам, для которых уже наступил заданный горизонт. Это историческая оценка, а не гарантия будущего результата.</div>
+  <div class="muted">Точность считается только по прогнозам, для которых уже наступил заданный горизонт. Это историческая оценка, а не гарантия результата.</div>
  </div>
 </section>
 
 <section class="page" id="page-trade">
  <div class="panel">
-  <b>АВТОМАТИЧЕСКАЯ ТОРГОВЛЯ ПО ЗАВЕРШЁННЫМ СВЕЧАМ HEIKIN ASHI</b>
-  <div class="muted">Каждый интервал торгует независимо. BUY — первая завершённая зелёная свеча после красной. SELL — первая завершённая красная после зелёной. GOLD и FUTURE VISION не блокируют сигналы Heikin Ashi.</div>
+  <b>АВТОМАТИЧЕСКАЯ ВИРТУАЛЬНАЯ ТОРГОВЛЯ</b>
+  <div class="muted">Две независимые стратегии: Heikin Ashi и Renko. BUY — первый завершённый зелёный элемент после красного. SELL — первый завершённый красный элемент после зелёного. У каждой стратегии отдельные виртуальные счета по каждому интервалу.</div>
+
+  <div class="mode-switch">
+   <button id="tradeHAMode" class="active">ТОРГОВЛЯ HEIKIN ASHI</button>
+   <button id="tradeRenkoMode">ТОРГОВЛЯ RENKO</button>
+  </div>
+  <div class="row">
+   <span class="muted">Активная стратегия</span>
+   <span class="strategy-pill" id="activeStrategyName">HEIKIN ASHI</span>
+  </div>
 
   <div class="row" style="margin-top:10px">
-   <div class="field"><label>Выбранный интервал для ручных операций</label>
+   <div class="field"><label>Интервал ручных операций</label>
     <select id="tradeTf">
      <option value="1">1 мин</option><option value="5">5 мин</option>
      <option value="15">15 мин</option><option value="30">30 мин</option>
@@ -213,16 +287,16 @@ th{color:var(--muted);font-weight:normal}
    <button id="autoBtn" class="small">АВТО: ВЫКЛ</button>
   </div>
 
-  <div class="muted" style="margin-top:12px">РАЗРЕШЁННЫЕ ИНТЕРВАЛЫ · включай каждый отдельно</div>
+  <div class="muted" style="margin-top:12px">РАЗРЕШЁННЫЕ ИНТЕРВАЛЫ · НОВЫЕ BUY</div>
   <div class="interval-grid" id="autoIntervals"></div>
-  <div class="muted" style="margin-top:8px">Выключение интервала блокирует новые BUY, но не мешает закрытию уже открытой позиции по красной завершённой свече.</div>
+  <div class="muted" style="margin-top:8px">Отключение интервала блокирует новые покупки, но не закрытие существующей позиции. Разрешения интервалов действуют отдельно для выбранной стратегии.</div>
 
   <hr>
   <div class="grid">
    <div class="metric"><span class="muted">СВОБОДНЫЕ СРЕДСТВА</span><strong id="cash">1 000 000 ₽</strong></div>
    <div class="metric"><span class="muted">ПОЗИЦИЯ</span><strong id="position">НЕТ</strong></div>
    <div class="metric"><span class="muted">СРЕДНЯЯ ЦЕНА</span><strong id="entry">—</strong></div>
-   <div class="metric"><span class="muted">РЕЗУЛЬТАТ</span><strong id="pnl">0 ₽</strong></div>
+   <div class="metric"><span class="muted">РЕЗУЛЬТАТ ПО ПОЗИЦИИ</span><strong id="pnl">0 ₽</strong></div>
   </div>
   <div class="row" style="margin-top:12px">
    <button class="primary" id="buyBtn">ВИРТУАЛЬНЫЙ BUY</button>
@@ -234,18 +308,29 @@ th{color:var(--muted);font-weight:normal}
   <div class="row" style="margin-top:7px"><span class="muted">Голосовые объявления BUY / SELL</span><button id="voiceBtn" class="small primary">ГОЛОС: ВКЛ</button></div>
   <button id="testVoiceBtn" class="small" style="margin-top:8px;width:100%">ПРОВЕРИТЬ ЗВУК И ГОЛОС</button>
  </div>
+
+ <div class="panel">
+  <b>СВОДКА ПО ДВУМ СТРАТЕГИЯМ</b>
+  <div class="grid" style="margin-top:9px">
+   <div class="metric"><span class="muted">HEIKIN ASHI · РЕЗУЛЬТАТ</span><strong id="haTotal">0 ₽</strong></div>
+   <div class="metric"><span class="muted">RENKO · РЕЗУЛЬТАТ</span><strong id="renkoTotal">0 ₽</strong></div>
+   <div class="metric"><span class="muted">ОБЩАЯ ПРИБЫЛЬ</span><strong id="allProfit">0 ₽</strong></div>
+   <div class="metric"><span class="muted">ОБЩИЙ УБЫТОК</span><strong id="allLoss">0 ₽</strong></div>
+  </div>
+ </div>
+
  <div class="panel">
   <b>ЖУРНАЛ ВИРТУАЛЬНЫХ СДЕЛОК</b>
   <div style="overflow:auto;margin-top:8px">
-   <table><thead><tr><th>Время</th><th>Интервал</th><th>Операция</th><th>Цена</th><th>Кол-во</th><th>Результат</th></tr></thead>
-   <tbody id="tradeLog"><tr><td colspan="6">Сделок пока нет.</td></tr></tbody></table>
+   <table><thead><tr><th>Время</th><th>Стратегия</th><th>Интервал</th><th>Операция</th><th>Цена</th><th>Кол-во</th><th>Результат</th></tr></thead>
+   <tbody id="tradeLog"><tr><td colspan="7">Сделок пока нет.</td></tr></tbody></table>
   </div>
  </div>
 </section>
 
 <section class="page" id="page-stats">
  <div class="panel">
-  <b>СТАТИСТИКА GOLD</b>
+  <b>ОБЩАЯ СТАТИСТИКА</b>
   <div class="grid" style="margin-top:10px">
    <div class="metric"><span class="muted">СДЕЛОК</span><strong id="statTrades">0</strong></div>
    <div class="metric"><span class="muted">ЗАКРЫТО</span><strong id="statClosed">0</strong></div>
@@ -268,12 +353,13 @@ th{color:var(--muted);font-weight:normal}
  </div>
 </section>
 
-<div class="footer">SNIPER AI 3.0 · GOLD × FUTURE VISION · VIRTUAL ONLY</div>
+<div class="footer">SNIPER AI 3.0 · GOLD × FUTURE VISION × RENKO · VIRTUAL ONLY</div>
 </main>
 
 <script>
  const $=id=>document.getElementById(id);
 const STORE="sniper_ai_30_state";
+const VERSION=4;
 const DELAY=20*60*1000;
 const REFRESH=60*1000;
 const MAX_FRESH_AGE=DELAY+2*REFRESH;
@@ -289,14 +375,19 @@ const TF=[
 ];
 
 const state={
- ticker:"OZON",data:[],lastPrice:null,lastTime:null,
+ ticker:"TGLD",data:[],lastPrice:null,lastTime:null,
  loading:false,timer:null,auto:false,
  autoIntervals:{1:true,5:true,15:true,30:true,60:true,120:true,240:true,1440:true},
  selectedTf:15,accounts:{},trades:[],
  marketStatus:"",soundEnabled:true,voiceEnabled:true,audioContext:null,
  forecasts:[],forecast:null,lastForecastKey:"",
  signals:{},analysis:{},log:[],
- dataError:"",lastFetch:0
+ dataError:"",lastFetch:0,
+ chartMode:"ha",tradeMode:"ha",
+ renko:{
+  method:"atr",brickSize:10,atrPeriod:14,
+  multiplier:1,visible:100,depth:3000
+ }
 };
 
 function log(s){
@@ -307,7 +398,7 @@ function log(s){
 }
 function escapeHTML(s){
  return String(s).replace(/[&<>"']/g,c=>({
- "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+  "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
  }[c]));
 }
 function num(v){return Number.isFinite(Number(v))?Number(v):0}
@@ -376,25 +467,39 @@ function escapeJSONDownload(obj,name){
  a.href=URL.createObjectURL(blob);a.download=name;a.click();
  setTimeout(()=>URL.revokeObjectURL(a.href),1500);
 }
-function account(tf){
- if(!state.accounts[tf])state.accounts[tf]={
-  cash:1000000,units:0,entry:0,realized:0,trades:0,wins:0,lastKey:""
- };
- const a=state.accounts[tf];
+
+/* Два независимых набора виртуальных счетов:
+   ha|интервал и renko|интервал. */
+function accountKey(strategy,tf){
+ return (strategy||"ha")+"|"+Number(tf);
+}
+function account(tf,strategy="ha"){
+ const key=accountKey(strategy,tf);
+ if(!state.accounts[key]){
+  state.accounts[key]={
+   cash:1000000,units:0,entry:0,realized:0,
+   trades:0,wins:0,lastKey:""
+  };
+ }
+ const a=state.accounts[key];
  if(!Number.isFinite(Number(a.cash)))a.cash=1000000;
  if(!Number.isFinite(Number(a.units)))a.units=0;
  if(!Number.isFinite(Number(a.entry)))a.entry=0;
+ if(!Number.isFinite(Number(a.realized)))a.realized=0;
  if(!a.lastKey)a.lastKey="";
  return a;
 }
 function save(){
  try{
   const payload={
-   ticker:state.ticker,accounts:state.accounts,
+   version:VERSION,ticker:state.ticker,
+   accounts:state.accounts,
    trades:state.trades.slice(0,500),
    forecasts:state.forecasts.slice(0,300),
    auto:state.auto,autoIntervals:state.autoIntervals,
-   soundEnabled:state.soundEnabled,voiceEnabled:state.voiceEnabled
+   soundEnabled:state.soundEnabled,voiceEnabled:state.voiceEnabled,
+   chartMode:state.chartMode,tradeMode:state.tradeMode,
+   renko:state.renko
   };
   localStorage.setItem(STORE,JSON.stringify(payload));
   $("storageInfo").textContent="Сохранено локально · "+new Date().toLocaleTimeString("ru-RU");
@@ -406,10 +511,27 @@ function save(){
 function loadSaved(){
  try{
   const p=JSON.parse(localStorage.getItem(STORE)||"{}");
-  if(p.ticker)state.ticker=p.ticker;
   if(p.accounts&&typeof p.accounts==="object")state.accounts=p.accounts;
   if(Array.isArray(p.trades))state.trades=p.trades;
   if(Array.isArray(p.forecasts))state.forecasts=p.forecasts;
+
+  /* Перенос старых счетов без потери баланса:
+     прежние счета становятся счетами Heikin Ashi. */
+  TF.forEach(tf=>{
+   const old=p.accounts?.[String(tf.id)];
+   const modern=p.accounts?.["ha|"+tf.id];
+   if(old&&!modern)state.accounts["ha|"+tf.id]=old;
+  });
+
+  /* Старая версия по умолчанию запускалась с OZON.
+     При первом обновлении старый стартовый OZON заменяется на TGLD.
+     После этого выбор пользователя сохраняется. */
+  if(p.version>=VERSION){
+   if(p.ticker)state.ticker=p.ticker;
+  }else{
+   state.ticker=p.ticker&&p.ticker!=="OZON"?p.ticker:"TGLD";
+  }
+
   state.auto=p.auto===true;
   if(p.autoIntervals&&typeof p.autoIntervals==="object"){
    TF.forEach(tf=>{
@@ -419,6 +541,11 @@ function loadSaved(){
   }
   if(typeof p.soundEnabled==="boolean")state.soundEnabled=p.soundEnabled;
   if(typeof p.voiceEnabled==="boolean")state.voiceEnabled=p.voiceEnabled;
+  if(p.chartMode==="ha"||p.chartMode==="renko")state.chartMode=p.chartMode;
+  if(p.tradeMode==="ha"||p.tradeMode==="renko")state.tradeMode=p.tradeMode;
+  if(p.renko&&typeof p.renko==="object"){
+   state.renko={...state.renko,...p.renko};
+  }
  }catch(e){log("Сохранённые данные повреждены; создано новое состояние.");}
  $("ticker").value=state.ticker;
 }
@@ -506,7 +633,7 @@ async function fetchHistory(){
  }
 }
 
-/* Агрегация свечей с точным временем завершения каждого интервала. */
+/* Агрегация минутных свечей в выбранный интервал. */
 function aggregate(data,minutes){
  if(minutes===1)return data.map(x=>({...x,end:x.end||new Date(parseTime(x.time)+60000).toISOString()}));
  const out=new Map();
@@ -530,6 +657,7 @@ function aggregate(data,minutes){
  });
  return [...out.values()].sort((a,b)=>parseTime(a.time)-parseTime(b.time));
 }
+function dataFor(tf){return aggregate(state.data,tf)}
 function completedData(tf){
  const cutoff=Date.now()-DELAY;
  return dataFor(tf).filter(c=>{
@@ -585,7 +713,122 @@ function analyze(data){
  return {trend,score,rsi:rr,fast:fast[last],slow:slow[last],price:cl[last],
   reason:`EMA9/21 · RSI ${rr.toFixed(1)} · HA ${haScore.toFixed(2)}`};
 }
-function dataFor(tf){return aggregate(state.data,tf)}
+
+/* ---------------- RENKO ENGINE ---------------- */
+
+/* ATR Уайлдера по выбранной глубине истории. */
+function calculateATR(data,period){
+ if(!data||data.length<period+1)return 0;
+ const trs=[];
+ for(let i=1;i<data.length;i++){
+  const c=data[i],prev=data[i-1];
+  trs.push(Math.max(
+   c.high-c.low,
+   Math.abs(c.high-prev.close),
+   Math.abs(c.low-prev.close)
+  ));
+ }
+ if(trs.length<period)return 0;
+ let atr=trs.slice(0,period).reduce((a,b)=>a+b,0)/period;
+ for(let i=period;i<trs.length;i++)atr=(atr*(period-1)+trs[i])/period;
+ return atr;
+}
+function getRenkoSource(tf){
+ const depth=Math.max(100,Math.min(10000,Number(state.renko.depth)||3000));
+ return completedData(tf).slice(-depth);
+}
+function getRenkoBrickSize(data){
+ if(state.renko.method==="manual"){
+  return Math.max(.01,Number(state.renko.brickSize)||10);
+ }
+ const period=Math.max(2,Math.min(100,Number(state.renko.atrPeriod)||14));
+ const multiplier=Math.max(.1,Math.min(10,Number(state.renko.multiplier)||1));
+ const atr=calculateATR(data,period);
+ return Math.max(.01,atr*multiplier);
+}
+
+/* Кирпич формируется только после прохождения полного порога.
+   При развороте требуется движение на два размера кирпича.
+   Время кирпича привязано к завершённой исходной свече. */
+function buildRenko(tf){
+ const source=getRenkoSource(tf);
+ if(source.length<3)return {bricks:[],size:0,sourceCount:source.length};
+ const size=getRenkoBrickSize(source);
+ if(!Number.isFinite(size)||size<=0)return {bricks:[],size:0,sourceCount:source.length};
+
+ let lastClose=source[0].close;
+ let direction=0;
+ const bricks=[];
+ for(let i=1;i<source.length;i++){
+  const c=source[i];
+  const value=c.close;
+  if(!Number.isFinite(value))continue;
+  let guard=0;
+
+  while(guard++<100){
+   if(direction===0){
+    if(value>=lastClose+size){
+     const open=lastClose;lastClose+=size;direction=1;
+     bricks.push(makeBrick(open,lastClose,1,c,size,bricks.length));
+     continue;
+    }
+    if(value<=lastClose-size){
+     const open=lastClose;lastClose-=size;direction=-1;
+     bricks.push(makeBrick(open,lastClose,-1,c,size,bricks.length));
+     continue;
+    }
+    break;
+   }
+
+   if(direction===1){
+    if(value>=lastClose+size){
+     const open=lastClose;lastClose+=size;
+     bricks.push(makeBrick(open,lastClose,1,c,size,bricks.length));
+     continue;
+    }
+    if(value<=lastClose-2*size){
+     const open=lastClose;lastClose-=size;direction=-1;
+     bricks.push(makeBrick(open,lastClose,-1,c,size,bricks.length));
+     continue;
+    }
+    break;
+   }
+
+   if(direction===-1){
+    if(value<=lastClose-size){
+     const open=lastClose;lastClose-=size;
+     bricks.push(makeBrick(open,lastClose,-1,c,size,bricks.length));
+     continue;
+    }
+    if(value>=lastClose+2*size){
+     const open=lastClose;lastClose+=size;direction=1;
+     bricks.push(makeBrick(open,lastClose,1,c,size,bricks.length));
+     continue;
+    }
+    break;
+   }
+  }
+ }
+ return {bricks,size,sourceCount:source.length};
+}
+function makeBrick(open,close,direction,c,index){
+ return {
+  open,close,high:Math.max(open,close),low:Math.min(open,close),
+  direction,green:direction>0,red:direction<0,
+  time:c.time,end:c.end||c.time,
+  sourceIndex:index
+ };
+}
+function getStrategySeries(strategy,tf){
+ if(strategy==="renko")return buildRenko(tf).bricks;
+ return heikin(completedData(tf));
+}
+function getStrategyColor(x,strategy){
+ if(strategy==="renko")return x.direction>0;
+ return x.haClose>=x.haOpen;
+}
+function strategyName(s){return s==="renko"?"RENKO":"HEIKIN ASHI";}
+
 function analyzeAll(){
  if(!state.data.length)return;
  const last=state.data[state.data.length-1];
@@ -595,6 +838,7 @@ function analyzeAll(){
  const fresh=Number.isFinite(age)&&age>=-60000&&age<=MAX_FRESH_AGE&&!state.dataError;
  const usable=!!last&&!state.dataError&&(!marketOpen||fresh);
  const autoUsable=marketOpen&&fresh;
+
  $("mainPrice").textContent=price(last.close);
  $("priceTime").textContent="Последняя свеча МСК: "+fmtTime(last.time);
  $("tickerInfo").textContent=state.ticker;
@@ -615,6 +859,7 @@ function analyzeAll(){
   "<br>Возраст последней свечи: "+Math.max(0,Math.round(age/60000))+
   " мин · порог "+(MAX_FRESH_AGE/60000)+" мин"+
   "<br>Обновление: каждую минуту · Задержка: 20 минут";
+
  state.analysis={};
  TF.forEach(tf=>state.analysis[tf.id]=analyze(dataFor(tf.min)));
  const current=state.analysis[Number($("chartTf").value)]||state.analysis[15];
@@ -626,18 +871,26 @@ function analyzeAll(){
  $("futureSignal").textContent=future?future.directionName:"ОЖИДАНИЕ";
  $("agreement").textContent=future&&gold!=="WAIT"?
   (gold===future.direction?"СОВПАДЕНИЕ":"РАСХОЖДЕНИЕ"):"НЕДОСТАТОЧНО";
+
  let decision="WAIT",reason="Недостаточно подтверждений или данных.";
  if(!usable)reason="Данные MOEX недоступны или не прошли проверку свежести. Торговые операции заблокированы.";
  else if(!marketOpen)reason="Биржа закрыта. Автоматическая торговля приостановлена.";
  else if(!fresh)reason="Последняя свеча старше допустимого периода. Автоматические операции заблокированы.";
- else if(future&&gold===future.direction&&gold!=="SIDE"){decision=gold;reason="GOLD и FUTURE VISION показывают одно направление. Это не гарантия результата.";}
- else if(future&&gold!==future.direction)reason="Движки расходятся. Сигнал не подтверждён.";
+ else if(future&&gold===future.direction&&gold!=="SIDE"){
+  decision=gold;reason="GOLD и FUTURE VISION показывают одно направление. Это не гарантия результата.";
+ }else if(future&&gold!==future.direction)reason="Движки расходятся. Сигнал не подтверждён.";
  else reason="Нет согласованного направления.";
+
  $("decision").textContent=decision==="UP"?"BUY":decision==="DOWN"?"SELL":"WAIT";
  $("decision").style.color=decision==="UP"?"var(--green)":decision==="DOWN"?"var(--red)":"var(--orange)";
  $("decisionStatus").textContent=!usable?"НЕТ СВЕЖИХ ДАННЫХ":!marketOpen?"РЫНОК ЗАКРЫТ":!fresh?"НЕТ СВЕЖИХ ДАННЫХ":"АНАЛИЗ";
  $("decisionText").textContent=reason;
- renderTimeframes();renderChart();renderForecast();renderTrade();renderStats();
+
+ renderTimeframes();
+ renderChart();
+ renderForecast();
+ renderTrade();
+ renderStats();
  checkForecastArchive();
  if(autoUsable)processAutoTrades();
  save();
@@ -652,6 +905,8 @@ function renderTimeframes(){
    <div class="muted">RSI: ${a.rsi?.toFixed(1)||"—"}</div></div>`;
  }).join("");
 }
+
+/* ---------------- FUTURE VISION ---------------- */
 function patternVector(data,end,len=20){
  const out=[];
  for(let j=end-len+1;j<=end;j++){
@@ -701,12 +956,17 @@ function buildForecast(data){
  return {direction,directionName:direction==="UP"?"РОСТ":direction==="DOWN"?"СНИЖЕНИЕ":"БОКОВОЕ ДВИЖЕНИЕ",
   up:Math.round(up/counts*100),down:Math.round(down/counts*100),
   flat:Math.round(flat/counts*100),mean,base,path:paths,count:counts,
-  avgDistance:chosen.reduce((s,x)=>s+x.dist,0)/counts,time:data[n-1].time};
+  avgDistance:chosen.reduce((s,x)=>s+x.dist,0)/counts,
+  time:data[n-1].time};
 }
 function renderForecast(){
  const f=state.forecast;
- if(!f){$("forecastState").textContent="МАЛО ИСТОРИИ";
-  $("forecastText").textContent="Для поиска аналогов необходимо больше исторических свечей.";return;}
+ if(!f){
+  $("forecastState").textContent="МАЛО ИСТОРИИ";
+  $("forecastText").textContent="Для поиска аналогов необходимо больше исторических свечей.";
+  drawForecastChart();
+  return;
+ }
  $("forecastState").textContent=f.directionName;
  $("probUp").textContent=f.up+"%";$("probDown").textContent=f.down+"%";
  $("probFlat").textContent=f.flat+"%";$("horizon").textContent=HORIZON+" свечей";
@@ -761,53 +1021,114 @@ function drawForecastChart(){
 }
 function drawBase(ctx,c){
  ctx.clearRect(0,0,c.width,c.height);ctx.strokeStyle="#203449";ctx.lineWidth=1;
- for(let i=1;i<5;i++){const y=i*c.height/5;ctx.beginPath();ctx.moveTo(30,y);ctx.lineTo(c.width-10,y);ctx.stroke();}
+ for(let i=1;i<5;i++){
+  const y=i*c.height/5;ctx.beginPath();ctx.moveTo(30,y);ctx.lineTo(c.width-10,y);ctx.stroke();
+ }
 }
+
+/* ---------------- ГРАФИКИ И СДЕЛКИ ---------------- */
 function renderChart(){
  const c=$("chart"),ctx=c.getContext("2d");drawBase(ctx,c);
- const tf=Number($("chartTf").value),d=dataFor(tf).slice(-90);
- if(d.length<2)return;
- const ha=heikin(d),all=d.flatMap(x=>[x.low,x.high]);
+ const tf=Number($("chartTf").value);
+ const mode=state.chartMode;
+ const visible=Math.max(20,Math.min(500,Number(state.renko.visible)||100));
+ let d,brickSize=0;
+ if(mode==="renko"){
+  const r=buildRenko(tf);d=r.bricks.slice(-visible);brickSize=r.size;
+  $("renkoSettings").classList.remove("hide");
+  $("chartHAMode").classList.remove("active");
+  $("chartRenkoMode").classList.add("active");
+  $("renkoSizeInfo").textContent="Размер кирпича: "+price(brickSize)+" ₽";
+ }else{
+  d=completedData(tf).slice(-90);
+  $("renkoSettings").classList.add("hide");
+  $("chartHAMode").classList.add("active");
+  $("chartRenkoMode").classList.remove("active");
+ }
+ if(d.length<2){
+  $("chartInfo").textContent="Недостаточно завершённых элементов для построения графика.";
+  return;
+ }
+
+ const trades=state.trades.filter(t=>
+  t.ticker===state.ticker&&Number(t.tfId)===tf&&
+  (t.strategy||"ha")===mode
+ );
+ const all=[];
+ if(mode==="renko"){
+  d.forEach(x=>all.push(x.open,x.close));
+ }else{
+  d.forEach(x=>all.push(x.low,x.high));
+ }
  if(Number.isFinite(state.lastPrice))all.push(state.lastPrice);
- const visibleTrades=state.trades.filter(t=>t.ticker===state.ticker&&Number(t.tfId)===tf);
- visibleTrades.forEach(t=>{if(Number.isFinite(Number(t.price)))all.push(Number(t.price));});
- const min=Math.min(...all),max=Math.max(...all);
- const y=v=>c.height-28-(v-min)/(max-min||1)*(c.height-50);
+ trades.forEach(t=>{if(Number.isFinite(Number(t.price)))all.push(Number(t.price));});
+ let min=Math.min(...all),max=Math.max(...all);
+ if(max===min){max+=1;min-=1;}
+ const pad=(max-min)*.08;min-=pad;max+=pad;
+ const y=v=>c.height-28-(v-min)/(max-min)*(c.height-50);
  const step=(c.width-50)/d.length;
- d.forEach((v,i)=>{
-  const x=35+i*step+step/2,h=ha[i],up=h.haClose>=h.haOpen;
-  ctx.strokeStyle=up?"#27d69a":"#ff6577";ctx.fillStyle=ctx.strokeStyle;
-  ctx.beginPath();ctx.moveTo(x,y(h.haHigh));ctx.lineTo(x,y(h.haLow));ctx.stroke();
-  const top=y(Math.max(h.haOpen,h.haClose)),bottom=y(Math.min(h.haOpen,h.haClose));
-  ctx.fillRect(x-step*.28,top,Math.max(2,step*.56),Math.max(2,bottom-top));
- });
- /* Последняя доступная цена MOEX ISS — отдельная жёлтая линия. */
+
+ if(mode==="ha"){
+  const ha=heikin(d);
+  d.forEach((v,i)=>{
+   const x=35+i*step+step/2,h=ha[i],up=h.haClose>=h.haOpen;
+   ctx.strokeStyle=up?"#27d69a":"#ff6577";
+   ctx.fillStyle=ctx.strokeStyle;
+   ctx.beginPath();ctx.moveTo(x,y(h.haHigh));ctx.lineTo(x,y(h.haLow));ctx.stroke();
+   const top=y(Math.max(h.haOpen,h.haClose));
+   const bottom=y(Math.min(h.haOpen,h.haClose));
+   ctx.fillRect(x-step*.28,top,Math.max(2,step*.56),Math.max(2,bottom-top));
+  });
+ }else{
+  d.forEach((b,i)=>{
+   const x=35+i*step+step/2;
+   ctx.fillStyle=b.direction>0?"#27d69a":"#ff6577";
+   ctx.strokeStyle=ctx.fillStyle;
+   const top=y(Math.max(b.open,b.close));
+   const bottom=y(Math.min(b.open,b.close));
+   ctx.fillRect(x-step*.35,top,Math.max(3,step*.7),Math.max(3,bottom-top));
+   ctx.beginPath();ctx.moveTo(x,y(b.high));ctx.lineTo(x,y(b.low));ctx.stroke();
+  });
+ }
+
+ /* Линия последней фактической цены MOEX. */
  if(Number.isFinite(state.lastPrice)&&state.lastPrice>0){
   const py=y(state.lastPrice);
   ctx.strokeStyle="#e8bd55";ctx.lineWidth=2;ctx.setLineDash([7,5]);
-  ctx.beginPath();ctx.moveTo(30,py);ctx.lineTo(c.width-12,py);ctx.stroke();ctx.setLineDash([]);
+  ctx.beginPath();ctx.moveTo(30,py);ctx.lineTo(c.width-12,py);ctx.stroke();
+  ctx.setLineDash([]);
   ctx.fillStyle="#e8bd55";ctx.font="bold 12px Arial";ctx.textAlign="right";
-  ctx.fillText(price(state.lastPrice),c.width-14,Math.max(14,py-7));ctx.textAlign="left";
+  ctx.fillText(price(state.lastPrice),c.width-14,Math.max(14,py-7));
  }
+
+ /* На графике отмечаются только фактически исполненные сделки.
+    Исторические сигналы не превращаются в фиктивные сделки. */
  ctx.font="bold 11px Arial";
- visibleTrades.forEach(t=>{
+ trades.forEach(t=>{
   const candleIndex=d.findIndex(x=>x.time===t.candleTime);
   if(candleIndex<0)return;
   const x=35+candleIndex*step+step/2;
   const yy=Math.max(18,Math.min(c.height-18,y(Number(t.price))));
   const buy=t.side==="BUY";
-  ctx.fillStyle=buy?"#27d69a":"#ff6577";ctx.strokeStyle=ctx.fillStyle;
+  ctx.fillStyle=buy?"#27d69a":"#ff6577";
+  ctx.strokeStyle=ctx.fillStyle;
   ctx.beginPath();
-  if(buy){ctx.moveTo(x,yy-10);ctx.lineTo(x-7,yy+3);ctx.lineTo(x+7,yy+3);}
-  else{ctx.moveTo(x,yy+10);ctx.lineTo(x-7,yy-3);ctx.lineTo(x+7,yy-3);}
+  if(buy){
+   ctx.moveTo(x,yy-10);ctx.lineTo(x-7,yy+3);ctx.lineTo(x+7,yy+3);
+  }else{
+   ctx.moveTo(x,yy+10);ctx.lineTo(x-7,yy-3);ctx.lineTo(x+7,yy-3);
+  }
   ctx.closePath();ctx.fill();ctx.textAlign="center";
   ctx.fillText((buy?"BUY ":"SELL ")+t.units,x,buy?yy-14:yy+22);
   if(t.side==="SELL")ctx.fillText((t.profit>=0?"+":"")+price(t.profit)+" ₽",x,yy+34);
  });
  ctx.textAlign="left";
- $("chartInfo").textContent=state.ticker+" · "+(TF.find(x=>x.min===tf)?.name||tf)+
-  " · Жёлтая линия — последняя цена MOEX ISS. Метки — исполненные виртуальные сделки выбранного интервала.";
+ $("chartInfo").textContent=state.ticker+" · "+
+  (TF.find(x=>x.min===tf)?.name||tf)+" · "+
+  (mode==="renko"?"RENKO · кирпич "+price(brickSize)+" ₽":"HEIKIN ASHI")+
+  " · Жёлтая линия — цена MOEX · Метки — исполненные сделки.";
 }
+
 function renderAutoIntervals(){
  $("autoIntervals").innerHTML=TF.map(tf=>
   `<label class="interval-option"><input type="checkbox" data-auto-tf="${tf.id}" ${state.autoIntervals[tf.id]!==false?"checked":""}>${tf.name}</label>`
@@ -816,29 +1137,58 @@ function renderAutoIntervals(){
   input.addEventListener("change",()=>{
    const id=Number(input.dataset.autoTf);
    state.autoIntervals[id]=input.checked;
-   save();log("Автоторговля "+(TF.find(x=>x.id===id)?.name||id)+": "+(input.checked?"разрешена для BUY":"новые BUY запрещены"));
+   save();
+   log("Автоторговля "+(TF.find(x=>x.id===id)?.name||id)+
+    ": "+(input.checked?"новые BUY разрешены":"новые BUY запрещены"));
   });
  });
 }
+function getAccountResult(strategy){
+ return Object.keys(state.accounts)
+  .filter(k=>k.startsWith(strategy+"|"))
+  .reduce((sum,k)=>sum+num(state.accounts[k].realized),0);
+}
 function renderTrade(){
- const tf=Number($("tradeTf").value),a=account(tf),p=state.lastPrice||0;
+ const tf=Number($("tradeTf").value);
+ const strategy=state.tradeMode;
+ const a=account(tf,strategy),p=state.lastPrice||0;
  const pnl=a.units&&p?(p-a.entry)*a.units:0;
- $("cash").textContent=money(a.cash);$("position").textContent=a.units?`${a.units} шт.`:"НЕТ";
+ $("cash").textContent=money(a.cash);
+ $("position").textContent=a.units?`${a.units} шт.`:"НЕТ";
  $("entry").textContent=a.units?price(a.entry):"—";
- $("pnl").textContent=money(pnl);$("pnl").className=pnl>=0?"good":"bad";
+ $("pnl").textContent=money(pnl);
+ $("pnl").className=pnl>=0?"good":"bad";
  $("autoBtn").textContent=state.auto?"АВТО: ВКЛ":"АВТО: ВЫКЛ";
  $("autoBtn").className=state.auto?"small primary":"small";
  $("soundBtn").textContent=state.soundEnabled?"ЗВУК: ВКЛ":"ЗВУК: ВЫКЛ";
  $("soundBtn").className=state.soundEnabled?"small primary":"small";
  $("voiceBtn").textContent=state.voiceEnabled?"ГОЛОС: ВКЛ":"ГОЛОС: ВЫКЛ";
  $("voiceBtn").className=state.voiceEnabled?"small primary":"small";
+ $("activeStrategyName").textContent=strategyName(strategy);
+ $("tradeHAMode").classList.toggle("active",strategy==="ha");
+ $("tradeRenkoMode").classList.toggle("active",strategy==="renko");
  renderAutoIntervals();
+
  $("tradeLog").innerHTML=state.trades.length?state.trades.slice(0,100).map(t=>
-  `<tr><td>${escapeHTML(t.time)}</td><td>${escapeHTML(t.tf)}</td><td>${escapeHTML(t.side)}</td><td>${price(t.price)}</td><td>${t.units}</td><td>${money(t.profit||0)}</td></tr>`
- ).join(""):'<tr><td colspan="6">Сделок пока нет.</td></tr>';
+  `<tr><td>${escapeHTML(t.time)}</td>
+   <td>${escapeHTML(strategyName(t.strategy||"ha"))}</td>
+   <td>${escapeHTML(t.tf)}</td>
+   <td>${escapeHTML(t.side)}</td>
+   <td>${price(t.price)}</td><td>${t.units}</td><td>${money(t.profit||0)}</td></tr>`
+ ).join(""):'<tr><td colspan="7">Сделок пока нет.</td></tr>';
+
+ const haResult=getAccountResult("ha");
+ const renkoResult=getAccountResult("renko");
+ $("haTotal").textContent=money(haResult);
+ $("renkoTotal").textContent=money(renkoResult);
+ const closed=state.trades.filter(t=>t.side==="SELL");
+ const positive=closed.filter(t=>num(t.profit)>0).reduce((s,t)=>s+num(t.profit),0);
+ const negative=closed.filter(t=>num(t.profit)<0).reduce((s,t)=>s+Math.abs(num(t.profit)),0);
+ $("allProfit").textContent=money(positive);
+ $("allLoss").textContent=money(negative);
 }
-function trade(side,tf,qty,automatic=false,signalCandle=null){
- const a=account(tf),p=state.lastPrice,last=state.data[state.data.length-1];
+function trade(side,tf,qty,automatic=false,signalCandle=null,strategy=state.tradeMode){
+ const a=account(tf,strategy),p=state.lastPrice,last=state.data[state.data.length-1];
  const age=last?Date.now()-parseTime(last.end||last.time):Infinity;
  const marketOpen=isMarketOpen();
  const fresh=Number.isFinite(age)&&age>=-60000&&age<=MAX_FRESH_AGE&&!state.dataError;
@@ -849,37 +1199,52 @@ function trade(side,tf,qty,automatic=false,signalCandle=null){
  }
  let record=null;
  if(side==="BUY"){
-  if(a.units){if(!automatic)$("tradeMessage").textContent="Позиция уже открыта.";return false;}
+  if(a.units){
+   if(!automatic)$("tradeMessage").textContent="В этом виртуальном счёте позиция уже открыта.";
+   return false;
+  }
   if(!Number.isInteger(qty)||qty<1){
    if(!automatic)$("tradeMessage").textContent="Укажи целое количество акций.";
    return false;
   }
   const cost=p*qty;
-  if(cost>a.cash){if(!automatic)$("tradeMessage").textContent="Недостаточно виртуальных средств.";return false;}
+  if(cost>a.cash){
+   if(!automatic)$("tradeMessage").textContent="Недостаточно виртуальных средств.";
+   return false;
+  }
   a.cash-=cost;a.units=qty;a.entry=p;a.trades++;
-  record=addTrade("BUY",tf,p,qty,0,automatic,cost,0,signalCandle);
-  $("tradeMessage").textContent="Виртуально куплено "+qty+" шт. по "+price(p)+" ₽.";
+  record=addTrade("BUY",tf,p,qty,0,automatic,cost,0,signalCandle,strategy);
+  $("tradeMessage").textContent="Виртуально куплено "+qty+" шт. по "+price(p)+" ₽ · "+strategyName(strategy)+".";
  }else{
-  if(!a.units){if(!automatic)$("tradeMessage").textContent="Нет открытой позиции.";return false;}
+  if(!a.units){
+   if(!automatic)$("tradeMessage").textContent="В выбранном счёте нет открытой позиции.";
+   return false;
+  }
   const units=a.units,invested=a.entry*units;
   const profit=(p-a.entry)*units,profitPct=invested?profit/invested*100:0;
   a.cash+=p*units;a.realized+=profit;if(profit>0)a.wins++;
   a.units=0;a.entry=0;a.trades++;
-  record=addTrade("SELL",tf,p,units,profit,automatic,p*units,profitPct,signalCandle);
-  $("tradeMessage").textContent="Виртуально продано "+units+" шт. Результат: "+money(profit)+" ("+profitPct.toFixed(2)+"%).";
+  record=addTrade("SELL",tf,p,units,profit,automatic,p*units,profitPct,signalCandle,strategy);
+  $("tradeMessage").textContent="Виртуально продано "+units+" шт. Результат: "+money(profit)+
+   " ("+profitPct.toFixed(2)+"%) · "+strategyName(strategy)+".";
  }
- announceTrade(record);save();renderTrade();renderStats();renderChart();return true;
+ announceTrade(record);
+ save();renderTrade();renderStats();renderChart();
+ return true;
 }
-function addTrade(side,tf,p,units,profit,automatic=false,amount=0,profitPct=0,signalCandle=null){
- const candle=signalCandle||completedData(tf).at(-1)||dataFor(tf).at(-1);
+function addTrade(side,tf,p,units,profit,automatic=false,amount=0,profitPct=0,signalCandle=null,strategy=state.tradeMode){
+ const candle=signalCandle||getStrategySeries(strategy,tf).at(-1)||completedData(tf).at(-1);
  const item={
-  time:new Date().toLocaleString("ru-RU"),timestamp:new Date().toISOString(),
-  candleTime:candle?.time||state.lastTime,ticker:state.ticker,tfId:tf,
+  time:new Date().toLocaleString("ru-RU"),
+  timestamp:new Date().toISOString(),
+  candleTime:candle?.time||state.lastTime,
+  ticker:state.ticker,tfId:tf,
   tf:TF.find(x=>x.min===tf)?.name||String(tf),
-  side,price:p,units,amount,profit,profitPct,automatic
+  strategy,side,price:p,units,amount,profit,profitPct,automatic
  };
  state.trades.unshift(item);state.trades=state.trades.slice(0,500);
- log(side+": "+units+" шт. · "+price(p)+" · "+item.tf+" · "+(automatic?"АВТО":"РУЧНАЯ"));
+ log(strategyName(strategy)+" "+side+": "+units+" шт. · "+price(p)+" · "+item.tf+
+  " · "+(automatic?"АВТО":"РУЧНАЯ"));
  return item;
 }
 function speakText(message){
@@ -908,7 +1273,8 @@ function playTradeSound(side){
  }catch(e){log("Звуковое оповещение недоступно: "+e.message);}
 }
 function announceTrade(t){
- if(!t)return;playTradeSound(t.side);
+ if(!t)return;
+ playTradeSound(t.side);
  const px=Number(t.price).toLocaleString("ru-RU",{minimumFractionDigits:2,maximumFractionDigits:2});
  let message;
  if(t.side==="BUY"){
@@ -918,40 +1284,47 @@ function announceTrade(t){
   message="Продажа "+t.ticker+". Количество "+t.units+" акций. Цена "+px+" рублей. "+
    (t.profit>=0?"Прибыль ":"Убыток ")+result+" рублей.";
  }
- if(t.automatic)message="Автоматическая сделка по Heikin Ashi. "+message;
+ message=strategyName(t.strategy||"ha")+". "+message;
+ if(t.automatic)message="Автоматическая сделка. "+message;
  speakText(message);
 }
 
-/* Автоторговля проверяет каждый интервал независимо.
-   Учитываются только две последние полностью завершённые HA-свечи. */
+/* Автоматическая торговля двумя стратегиями независимо.
+   Используются только завершённые элементы.
+   Каждая стратегия имеет собственный lastKey и свой счёт. */
 function processAutoTrades(){
  if(!state.auto)return;
- TF.forEach(tf=>{
-  const id=tf.min,a=account(id),d=completedData(id);
-  if(d.length<2)return;
-  const ha=heikin(d),last=ha[ha.length-1],prev=ha[ha.length-2];
-  const key=last.time;
-  if(!key||a.lastKey===key)return;
-  a.lastKey=key;
-  const wasGreen=prev.haClose>=prev.haOpen;
-  const isGreen=last.haClose>=last.haOpen;
-  if(!state.data.length||state.dataError||!Number.isFinite(state.lastPrice)||state.lastPrice<=0)return;
+ ["ha","renko"].forEach(strategy=>{
+  TF.forEach(tf=>{
+   const id=tf.min,a=account(id,strategy);
+   const series=getStrategySeries(strategy,id);
+   if(series.length<2)return;
+   const prev=series[series.length-2],last=series[series.length-1];
+   const wasGreen=getStrategyColor(prev,strategy);
+   const isGreen=getStrategyColor(last,strategy);
+   const key=String(last.time)+"|"+String(last.close??last.haClose)+"|"+series.length+"|"+(isGreen?"G":"R");
+   if(!key||a.lastKey===key)return;
+   a.lastKey=key;
 
-  /* Закрытие позиции не зависит от переключателя интервала. */
-  if(a.units){
-   if(wasGreen&&!isGreen)trade("SELL",id,a.units,true,last);
-   return;
-  }
-  /* Новая покупка требует общего AUTO и разрешения конкретного интервала. */
-  if(!state.autoIntervals[id])return;
-  if(!wasGreen&&isGreen){
-   const q=Number($("quantity").value);
-   if(!Number.isInteger(q)||q<1){
-    $("tradeMessage").textContent="Авто BUY "+tf.name+" заблокирован: укажи целое количество акций.";
+   if(!state.data.length||state.dataError||
+      !Number.isFinite(state.lastPrice)||state.lastPrice<=0)return;
+
+   /* Закрытие позиции работает даже при отключённом интервале. */
+   if(a.units){
+    if(wasGreen&&!isGreen)trade("SELL",id,a.units,true,last,strategy);
     return;
    }
-   trade("BUY",id,q,true,last);
-  }
+   /* Разрешение интервала относится к новым BUY. */
+   if(!state.autoIntervals[id])return;
+   if(!wasGreen&&isGreen){
+    const q=Number($("quantity").value);
+    if(!Number.isInteger(q)||q<1){
+     $("tradeMessage").textContent="Авто BUY "+tf.name+" заблокирован: укажи целое количество акций.";
+     return;
+    }
+    trade("BUY",id,q,true,last,strategy);
+   }
+  });
  });
  save();
 }
@@ -966,6 +1339,52 @@ function renderStats(){
  $("statWinRate").textContent=closed.length?Math.round(wins/closed.length*100)+"%":"—";
  renderForecastStats();
 }
+
+/* ---------------- УПРАВЛЕНИЕ И НАСТРОЙКИ ---------------- */
+function setChartMode(mode){
+ state.chartMode=mode;
+ $("chartHAMode").classList.toggle("active",mode==="ha");
+ $("chartRenkoMode").classList.toggle("active",mode==="renko");
+ $("renkoSettings").classList.toggle("hide",mode!=="renko");
+ save();renderChart();
+}
+function setTradeMode(mode){
+ state.tradeMode=mode;
+ $("tradeHAMode").classList.toggle("active",mode==="ha");
+ $("tradeRenkoMode").classList.toggle("active",mode==="renko");
+ $("activeStrategyName").textContent=strategyName(mode);
+ save();renderTrade();
+}
+function readRenkoSettings(){
+ const method=$("renkoMethod").value;
+ const brick=Math.max(.01,Number($("renkoBrickSize").value)||10);
+ const period=Math.max(2,Math.min(100,Math.round(Number($("renkoAtrPeriod").value)||14)));
+ const multiplier=Math.max(.1,Math.min(10,Number($("renkoAtrMultiplier").value)||1));
+ const visible=Math.max(20,Math.min(500,Math.round(Number($("renkoVisible").value)||100)));
+ const depth=Math.max(500,Math.min(10000,Number($("renkoDepth").value)||3000));
+ state.renko={method,brickSize:brick,atrPeriod:period,multiplier,visible,depth};
+ save();
+}
+function populateRenkoSettings(){
+ $("renkoMethod").value=state.renko.method;
+ $("renkoBrickSize").value=state.renko.brickSize;
+ $("renkoAtrPeriod").value=state.renko.atrPeriod;
+ $("renkoAtrMultiplier").value=state.renko.multiplier;
+ $("renkoVisible").value=state.renko.visible;
+ $("renkoDepth").value=String(state.renko.depth);
+ $("renkoBrickSize").disabled=state.renko.method!=="manual";
+}
+function applyRenkoSettings(){
+ readRenkoSettings();
+ $("renkoBrickSize").disabled=state.renko.method!=="manual";
+ const r=buildRenko(Number($("chartTf").value));
+ $("renkoSizeInfo").textContent="Размер кирпича: "+price(r.size)+" ₽";
+ log("Настройки Renko применены. Размер кирпича: "+price(r.size)+" ₽. Кирпичей: "+r.bricks.length+".");
+ renderChart();
+ renderTrade();
+}
+
+/* ---------------- ПЕРЕКЛЮЧЕНИЕ СТРАНИЦ ---------------- */
 function changePage(name){
  document.querySelectorAll(".page").forEach(x=>x.classList.toggle("active",x.id==="page-"+name));
  document.querySelectorAll("[data-page]").forEach(x=>x.classList.toggle("active",x.dataset.page===name));
@@ -974,15 +1393,34 @@ function changePage(name){
  if(name==="trade")renderTrade();
  if(name==="stats")renderStats();
 }
-document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>changePage(b.dataset.page)));
+document.querySelectorAll("[data-page]").forEach(b=>
+ b.addEventListener("click",()=>changePage(b.dataset.page))
+);
+
 $("loadBtn").addEventListener("click",()=>{
- state.data=[];state.dataError="";state.marketStatus="";fetchHistory();
+ state.data=[];state.dataError="";state.marketStatus="";
+ fetchHistory();
 });
 $("refreshBtn").addEventListener("click",fetchHistory);
-$("chartTf").addEventListener("change",()=>{analyzeAll();renderChart();});
+$("chartTf").addEventListener("change",()=>{
+ analyzeAll();renderChart();
+});
 $("tradeTf").addEventListener("change",renderTrade);
-$("buyBtn").addEventListener("click",()=>trade("BUY",Number($("tradeTf").value),Number($("quantity").value)));
-$("sellBtn").addEventListener("click",()=>trade("SELL",Number($("tradeTf").value),Number($("quantity").value)));
+$("chartHAMode").addEventListener("click",()=>setChartMode("ha"));
+$("chartRenkoMode").addEventListener("click",()=>setChartMode("renko"));
+$("tradeHAMode").addEventListener("click",()=>setTradeMode("ha"));
+$("tradeRenkoMode").addEventListener("click",()=>setTradeMode("renko"));
+$("renkoMethod").addEventListener("change",()=>{
+ $("renkoBrickSize").disabled=$("renkoMethod").value!=="manual";
+});
+$("applyRenko").addEventListener("click",applyRenkoSettings);
+
+$("buyBtn").addEventListener("click",()=>{
+ trade("BUY",Number($("tradeTf").value),Number($("quantity").value),false,null,state.tradeMode);
+});
+$("sellBtn").addEventListener("click",()=>{
+ trade("SELL",Number($("tradeTf").value),Number($("quantity").value),false,null,state.tradeMode);
+});
 $("soundBtn").addEventListener("click",()=>{
  state.soundEnabled=!state.soundEnabled;save();renderTrade();
  if(state.soundEnabled)playTradeSound("BUY");
@@ -994,7 +1432,8 @@ $("voiceBtn").addEventListener("click",()=>{
  log("Голосовые объявления: "+(state.voiceEnabled?"включены":"выключены"));
 });
 $("testVoiceBtn").addEventListener("click",()=>{
- playTradeSound("BUY");speakText("Проверка звука. SNIPER AI. Виртуальная покупка и продажа.");
+ playTradeSound("BUY");
+ speakText("Проверка звука. SNIPER AI. Виртуальная покупка и продажа.");
 });
 $("autoBtn").addEventListener("click",()=>{
  state.auto=!state.auto;save();renderTrade();
@@ -1003,11 +1442,13 @@ $("autoBtn").addEventListener("click",()=>{
 $("checkForecasts").addEventListener("click",()=>{
  checkForecastArchive();renderForecastStats();log("Проверка архива прогнозов выполнена.");
 });
+
 $("exportBtn").addEventListener("click",()=>{
  escapeJSONDownload({
-  version:"3.0",accounts:state.accounts,trades:state.trades,
+  version:VERSION,accounts:state.accounts,trades:state.trades,
   forecasts:state.forecasts,ticker:state.ticker,auto:state.auto,
-  autoIntervals:state.autoIntervals
+  autoIntervals:state.autoIntervals,
+  chartMode:state.chartMode,tradeMode:state.tradeMode,renko:state.renko
  },"sniper-ai-3-backup.json");
 });
 $("importBtn").addEventListener("click",()=>$("importFile").click());
@@ -1024,23 +1465,39 @@ $("importFile").addEventListener("change",async e=>{
   if(p.autoIntervals)TF.forEach(tf=>{
    if(typeof p.autoIntervals[tf.id]==="boolean")state.autoIntervals[tf.id]=p.autoIntervals[tf.id];
   });
-  $("ticker").value=state.ticker;save();renderTrade();renderStats();
+  if(p.renko)state.renko={...state.renko,...p.renko};
+  if(p.chartMode==="ha"||p.chartMode==="renko")state.chartMode=p.chartMode;
+  if(p.tradeMode==="ha"||p.tradeMode==="renko")state.tradeMode=p.tradeMode;
+  $("ticker").value=state.ticker;
+  populateRenkoSettings();save();renderTrade();renderStats();
   log("Резервная копия импортирована.");
  }catch(err){log("Ошибка импорта: "+err.message);}
  e.target.value="";
 });
+
 function autoRefresh(){
  clearInterval(state.timer);
- state.timer=setInterval(()=>{if(!state.loading)fetchHistory();},REFRESH);
+ state.timer=setInterval(()=>{
+  if(!state.loading)fetchHistory();
+ },REFRESH);
 }
 window.addEventListener("resize",()=>{
  if($("page-chart").classList.contains("active"))renderChart();
  if($("page-future").classList.contains("active"))drawForecastChart();
 });
+
+/* Запуск */
 loadSaved();
-TF.forEach(x=>account(x.min));
-renderTrade();renderStats();
-log("SNIPER AI 3.0 запущена. Только виртуальная торговля.");
+TF.forEach(x=>{
+ account(x.min,"ha");
+ account(x.min,"renko");
+});
+populateRenkoSettings();
+setChartMode(state.chartMode);
+setTradeMode(state.tradeMode);
+renderTrade();
+renderStats();
+log("SNIPER AI 3.0 запущена. Heikin Ashi и Renko работают раздельно. Только виртуальная торговля.");
 autoRefresh();
 fetchHistory();
 </script>
