@@ -566,7 +566,7 @@ function loadSaved(){
  }catch(e){log("Сохранённые данные повреждены; создано новое состояние.");}
  $("ticker").value=state.ticker;
 }
-function dateFromDays(days){
+ function dateFromDays(days){
  const d=new Date(Date.now()-days*86400000);
  const p=new Intl.DateTimeFormat("en-CA",{
   timeZone:"Europe/Moscow",year:"numeric",month:"2-digit",day:"2-digit"
@@ -1098,7 +1098,7 @@ function drawForecastChart(){
    ctx.moveTo(x(d.length-1),y(d[d.length-1].close)));
   ctx.stroke();ctx.setLineDash([]);
  }
-}
+ }
 function drawBase(ctx,c){
  ctx.clearRect(0,0,c.width,c.height);ctx.strokeStyle="#203449";ctx.lineWidth=1;
  for(let i=1;i<5;i++){
@@ -1381,39 +1381,92 @@ function autoSignalKey(x,strategy){
  if(strategy==="renko")return "R|"+String(x.time||x.end||"")+"|"+String(x.close)+"|"+color;
  return "H|"+String(x.time||x.end||"")+"|"+String(x.haOpen)+"|"+String(x.haClose)+"|"+color;
 }
+
+/* Поиск последнего обработанного элемента.
+   Если идентификатор изменился после перестройки истории,
+   ищем временную точку-якорь перед старой свечой, а не
+   перескакиваем сразу на самый новый элемент. */
 function findAutoCursor(series,lastKey,strategy){
  if(!lastKey)return -1;
- for(let i=0;i<series.length;i++)if(autoSignalKey(series[i],strategy)===lastKey)return i;
- const parts=String(lastKey).split("|"),prefix=parts[0],oldTime=parts[1];
- if(!oldTime)return -1;
- const oldColor=prefix==="R"?parts[3]:parts[4];
+
  for(let i=0;i<series.length;i++){
-  const x=series[i],color=getStrategyColor(x,strategy)?"G":"R";
+  if(autoSignalKey(series[i],strategy)===lastKey)return i;
+ }
+
+ const parts=String(lastKey).split("|");
+ const prefix=parts[0],oldTime=parts[1];
+ if(!oldTime)return -1;
+
+ const oldColor=prefix==="R"?parts[3]:parts[4];
+
+ for(let i=0;i<series.length;i++){
+  const x=series[i];
+  const color=getStrategyColor(x,strategy)?"G":"R";
+
   if(String(x.time||x.end||"")!==oldTime||color!==oldColor)continue;
+
   if(prefix==="R"&&String(x.close)===parts[2])return i;
   if(prefix==="H"&&String(x.haOpen)===parts[2]&&String(x.haClose)===parts[3])return i;
  }
- return -1;
+
+ /* Если точного элемента больше нет, используем последний
+    элемент строго раньше сохранённого времени. Элементы
+    на старом времени останутся для последовательной обработки. */
+ const oldStamp=parseTime(oldTime);
+ if(!Number.isFinite(oldStamp))return -1;
+
+ let anchor=-1;
+ for(let i=0;i<series.length;i++){
+  const stamp=parseTime(series[i].time||series[i].end);
+  if(Number.isFinite(stamp)&&stamp<oldStamp){
+   anchor=i;
+  }else if(Number.isFinite(stamp)&&stamp>=oldStamp){
+   break;
+  }
+ }
+ return anchor;
 }
+
 function processAutoTrades(autoUsable=true){
  if(!state.auto||!autoUsable)return;
  if(!state.data.length||state.dataError||!Number.isFinite(state.lastPrice)||state.lastPrice<=0)return;
+
  ["ha","renko"].forEach(strategy=>{
   TF.forEach(tf=>{
-   const id=tf.min,a=account(id,strategy),series=getStrategySeries(strategy,id);
+   const id=tf.min;
+   const a=account(id,strategy);
+   const series=getStrategySeries(strategy,id);
    if(!series.length)return;
-   let cursor=findAutoCursor(series,a.lastKey,strategy);
-   if(!a.lastKey||cursor<0){a.lastKey=autoSignalKey(series[series.length-1],strategy);return;}
+
+   const cursor=findAutoCursor(series,a.lastKey,strategy);
+
+   /* При первом запуске нет истории обработанного сигнала.
+      Фиксируем текущий элемент как начальную точку и не
+      открываем сделки задним числом по старой истории. */
+   if(!a.lastKey||cursor<0){
+    a.lastKey=autoSignalKey(series[series.length-1],strategy);
+    return;
+   }
+
    for(let i=cursor+1;i<series.length;i++){
-    const previous=series[i-1],current=series[i];
-    const wasGreen=getStrategyColor(previous,strategy),isGreen=getStrategyColor(current,strategy);
+    const previous=series[i-1];
+    const current=series[i];
+    if(!previous||!current)continue;
+
+    const wasGreen=getStrategyColor(previous,strategy);
+    const isGreen=getStrategyColor(current,strategy);
+
+    /* SELL: закрываем позицию на первом завершённом красном
+       элементе после зелёного. Разрешение BUY на SELL не влияет. */
     if(a.units){
      if(wasGreen&&!isGreen){
       const sold=trade("SELL",id,a.units,true,current,strategy);
       if(!sold)return;
      }
     }else if(!wasGreen&&isGreen&&state.autoIntervals?.[strategy]?.[id]!==false){
+     /* BUY: первая завершённая зелёная свеча/кирпич после красного. */
      const q=Number($("quantity").value);
+
      if(!Number.isInteger(q)||q<1){
       $("tradeMessage").textContent="Авто BUY "+tf.name+" заблокирован: укажи целое количество акций.";
      }else if(q*state.lastPrice>a.cash){
@@ -1423,10 +1476,14 @@ function processAutoTrades(autoUsable=true){
       if(!bought)return;
      }
     }
+
+    /* Сохраняем каждый обработанный элемент, а не только
+       последний. Это не даёт пропускать промежуточный сигнал. */
     a.lastKey=autoSignalKey(current,strategy);
    }
   });
  });
+
  save();
 }
 function renderStats(){
