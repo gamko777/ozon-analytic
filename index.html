@@ -195,7 +195,7 @@ th{color:var(--muted);font-weight:normal}
 <button class="sellButton" id="manualSell" onclick="manualSell()">▼ ПРОДАТЬ ВИРТУАЛЬНО</button>
 </div>
 <div class="small muted" id="manualStatus" style="margin-top:9px">Ручное управление доступно при наличии цены MOEX.</div>
-<div class="small muted" style="margin-top:8px">Стартовый капитал каждого инструмента и интервала: 1 000 000 ₽. На покупку — до 75% свободных средств. Комиссия: 0,3% при покупке и 0,3% при продаже.</div>
+<div class="small muted" style="margin-top:8px">Стартовый капитал каждого инструмента и интервала: 1 000 000 ₽. На покупку — до 75% свободных средств. Комиссия: 0 ₽. Прибыль и убыток считаются только по разнице цены покупки и продажи.</div>
 <button class="wide" onclick="resetCurrent()" style="border-color:var(--red);color:var(--red)">СБРОСИТЬ СЧЁТ ЭТОГО ИНТЕРВАЛА</button>
 </section>
 
@@ -286,7 +286,7 @@ const TFS=[1,5,15,30,60,120,240,1440];
 const CAPITAL=1000000,ALLOC=.75;
 const UPDATE_QUOTES=1000,UPDATE_HISTORY=60000;
 const PAGE=500,MAXPAGES=50,OFFSET=10800000;
-const BUY_COMMISSION=.003,SELL_COMMISSION=.003;
+const BUY_COMMISSION=0,SELL_COMMISSION=0;
 const STORE_KEY="sniper_ultimate_276";
 const LEGACY_KEYS=["sniper_ultimate_275","sniper_ultimate_274","sniper_ultimate_273","sniper_ultimate_272","sniper_ultimate_271","sniper_ultimate_270","sniper_ultimate_265","sniper_ultimate_264","sniper_ultimate_262"];
 const $=id=>document.getElementById(id);
@@ -298,7 +298,7 @@ const tfName=t=>({1:"1 мин",5:"5 мин",15:"15 мин",30:"30 мин",60:"1 
 const bookKey=(a,t)=>a+"_"+t;
 
 function emptyBook(){
-return{cash:CAPITAL,realized:0,position:null,closed:[],events:[],marks:[],ha:[],cursor:0,haInitialized:false,lastDir:0,redRun:0,greenRun:0,lastSignalTime:0,peak:CAPITAL,maxDD:0,equity:CAPITAL};
+return{cash:CAPITAL,realized:0,position:null,closed:[],events:[],marks:[],ha:[],cursor:0,haInitialized:false,lastDir:0,redRun:0,greenRun:0,lastSignalTime:0,peak:CAPITAL,maxDD:0,equity:CAPITAL,accountingVersion:2};
 }
 function emptyData(){
 return{bars:[],dailyBars:[],quote:null,price:null,board:"—",error:"",updated:0,dailyUpdated:0,historyLoaded:false};
@@ -319,6 +319,42 @@ if(!S.data[a])S.data[a]=emptyData();
 }
 BUILTIN.forEach(a=>registerAsset(a,true));
 
+function tradePnl(entry,exit,qty){
+const e=Number(entry),x=Number(exit),q=Number(qty);
+return Number.isFinite(e)&&Number.isFinite(x)&&Number.isFinite(q)?(x-e)*q:0;
+}
+function floatingPnl(position,price){
+if(!position||!(Number(price)>0))return 0;
+return tradePnl(position.entry,price,position.qty);
+}
+let accountingMigrationChanged=false;
+function normalizeBookAccounting(b){
+if(!b||typeof b!=="object"||b.accountingVersion===2)return;
+b.closed=Array.isArray(b.closed)?b.closed:[];
+b.events=Array.isArray(b.events)?b.events:[];
+b.marks=Array.isArray(b.marks)?b.marks:[];
+let refund=0;
+b.closed.forEach(c=>{
+if(!c||typeof c!=="object")return;
+const entry=Number(c.entry),exit=Number(c.exit),qty=Number(c.qty);
+const buyFee=Number.isFinite(Number(c.buyFee))?Math.max(0,Number(c.buyFee)):(entry>0&&qty>0?entry*qty*.003:0);
+const sellFee=Number.isFinite(Number(c.sellFee))?Math.max(0,Number(c.sellFee)):(exit>0&&qty>0?exit*qty*.003:0);
+refund+=buyFee+sellFee;
+if(entry>0&&exit>0&&qty>0)c.pnl=tradePnl(entry,exit,qty);
+c.buyFee=0;c.sellFee=0;
+const updateRecord=e=>{if(e&&e.type==="SELL"&&Number(e.time)===Number(c.time)&&Number(e.price)===exit&&entry>0&&exit>0&&qty>0)e.pnl=tradePnl(entry,exit,qty)};
+b.events.forEach(updateRecord);b.marks.forEach(updateRecord);
+});
+if(b.position){
+const p=b.position,entry=Number(p.entry),qty=Number(p.qty);
+const fee=Number.isFinite(Number(p.buyFee))?Math.max(0,Number(p.buyFee)):(entry>0&&qty>0?entry*qty*.003:0);
+refund+=fee;p.buyFee=0;
+}
+if(refund>0)b.cash=(Number(b.cash)||0)+refund;
+b.realized=b.closed.reduce((sum,c)=>sum+(Number(c&&c.pnl)||0),0);
+b.accountingVersion=2;
+accountingMigrationChanged=true;
+}
 function book(asset=S.asset,tf=S.tf){
 const k=bookKey(asset,tf);
 if(!S.books[k])S.books[k]=emptyBook();
@@ -350,6 +386,7 @@ S.entryMode=["balanced","aggressive","conservative"].includes(x.entryMode)?x.ent
 S.sellConfirm=[1,2,3].includes(+x.sellConfirm)?+x.sellConfirm:1;
 S.bodyFilter=[0,.1,.2,.3].includes(+x.bodyFilter)?+x.bodyFilter:0;
 if(x.books&&typeof x.books==="object")S.books=x.books;
+Object.values(S.books).forEach(normalizeBookAccounting);
 (Array.isArray(x.assets)?x.assets:[]).forEach(a=>{if(CFG[a])registerAsset(a,!!S.auto[a])});
 }
 BUILTIN.forEach(a=>registerAsset(a,true));
@@ -373,6 +410,7 @@ DEFAULT_ADDITIONAL.forEach(a=>registerAsset(a,false));
 }
 }
 restore();
+if(accountingMigrationChanged){save();accountingMigrationChanged=false;}
 
 function compactState(){
 const books={};
@@ -430,8 +468,7 @@ assets.forEach(a=>{
 const tr=document.createElement("tr"),c=CFG[a];
 const name=document.createElement("td");name.textContent=a;tr.append(name);
 const desc=document.createElement("td");desc.textContent=c.name||a;tr.append(desc);
-const auto=document.createElement("td");auto.textContent=S.auto[a]?"ВКЛ":"ВЫКЛ";auto.className=S.auto[a]?"green":"muted";tr.append(auto);
-const action=document.createElement("td");
+  const action=document.createElement("td");
 if(BUILTIN.includes(a)){action.textContent="Основной";action.className="muted"}
 else{
 const del=document.createElement("button");del.className="assetRemove";del.textContent="Удалить";
@@ -631,7 +668,7 @@ speak(type==="BUY"
 }
 function updateEquity(b,price){
 const mark=Number.isFinite(price)&&price>0?price:(b.position?b.position.entry:0);
-const equity=b.cash+(b.position&&mark?b.position.qty*mark*(1-SELL_COMMISSION):0);
+const equity=b.cash+(b.position&&mark?b.position.qty*mark:0);
 if(!Number.isFinite(equity))return;
 b.equity=equity;b.peak=Math.max(Number(b.peak)||CAPITAL,equity);
 b.maxDD=Math.max(Number(b.maxDD)||0,b.peak-equity);
@@ -639,12 +676,12 @@ b.maxDD=Math.max(Number(b.maxDD)||0,b.peak-equity);
 function openPosition(b,asset,tf,price,time=now(),source="AUTO"){
 if(source==="AUTO"&&(!S.auto[asset]||S.intervals[tf]!==true||!S.enabled[asset][tf]))return false;
 if(b.position||!(price>0)||b.cash<=0)return false;
-const qty=Math.floor((b.cash*ALLOC)/(price*(1+BUY_COMMISSION)));
+const qty=Math.floor((b.cash*ALLOC)/price);
 if(qty<1)return false;
-const gross=qty*price,buyFee=gross*BUY_COMMISSION,total=gross+buyFee;
-if(total>b.cash)return false;
-b.cash-=total;
-b.position={entry:price,qty,buyFee,opened:time,source,tf};
+const gross=qty*price;
+if(gross>b.cash)return false;
+b.cash-=gross;
+b.position={entry:price,qty,buyFee:0,opened:time,source,tf};
 logEvent(b,asset,tf,"BUY",price,0,time,qty,source);
 updateEquity(b,price);beep("BUY");announce("BUY",asset,tf,price,qty,0,source);save();
 return true;
@@ -654,12 +691,12 @@ if(!b.position||!(Number(price)>0))return false;
 const p=b.position,qty=Math.max(0,Math.floor(Number(p.qty)||0)),entry=Number(p.entry);
 if(!qty||!(entry>0))return false;
 price=Number(price);
-const gross=price*qty,sellFee=gross*SELL_COMMISSION,buyFee=Number(p.buyFee)||entry*qty*BUY_COMMISSION;
-const pnl=gross-sellFee-entry*qty-buyFee;
-b.cash=(Number(b.cash)||0)+gross-sellFee;
+const gross=price*qty;
+const pnl=tradePnl(entry,price,qty);
+b.cash=(Number(b.cash)||0)+gross;
 b.realized=(Number(b.realized)||0)+pnl;
 b.closed=Array.isArray(b.closed)?b.closed:[];
-b.closed.unshift({entry,exit:price,qty,buyFee,sellFee,pnl,time,source:p.source||"AUTO",exitSource:source,opened:p.opened,tf});
+b.closed.unshift({entry,exit:price,qty,buyFee:0,sellFee:0,pnl,time,source:p.source||"AUTO",exitSource:source,opened:p.opened,tf});
 b.closed=b.closed.slice(0,10000);
 /* Сначала снимаем открытую позицию, затем сохраняем закрытую сделку. */
 b.position=null;
@@ -950,7 +987,7 @@ if(b.position){
 positions++;
 const price=S.data[a]?.quote?.price||0;
 if(price>0){
-const p=price*b.position.qty*(1-SELL_COMMISSION)-b.position.entry*b.position.qty-(b.position.buyFee||0);
+const p=floatingPnl(b.position,price);
 if(p>0){floatProfit+=p;per[a].floating+=p}
 else{floatLoss+=Math.abs(p);per[a].floating+=p}
 }
@@ -1028,7 +1065,7 @@ $("cash").textContent=money(b.cash);$("profit").textContent=money(b.realized||0)
 $("trades").textContent=b.closed.length;
 const wins=b.closed.filter(x=>x.pnl>0).length;
 $("winrate").textContent=b.closed.length?(wins/b.closed.length*100).toFixed(1)+"%":"—";
-const floating=b.position&&p?p*b.position.qty*(1-SELL_COMMISSION)-b.position.entry*b.position.qty-(b.position.buyFee||0):0;
+const floating=b.position&&p?floatingPnl(b.position,p):0;
 $("floating").textContent=money(floating);$("floating").className=floating>=0?"positive":"negative";
 $("drawdown").textContent=money(b.maxDD||0);
 $("lastDeal").textContent=b.closed.length?money(b.closed[0].pnl):"—";
@@ -1066,6 +1103,3 @@ init();
 </script>
 </body>
 </html>
-  
-  
-  
