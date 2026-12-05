@@ -162,12 +162,7 @@ th{color:var(--muted);font-weight:normal}
 <option value="conservative">Подтверждённый вход</option>
 </select>
 </div>
-<div class="row" style="margin-top:12px">
-<div><b>Подтверждение продажи</b><div class="small muted">Количество закрытых красных HA-свечей</div></div>
-<select id="sellConfirm" onchange="changeSellConfirm(this.value)">
-<option value="1">1 свеча</option><option value="2">2 свечи</option><option value="3">3 свечи</option>
-</select>
-</div>
+<div class="small muted" style="margin-top:12px">Продажа: первая завершённая красная свеча Heikin Ashi после покупки. Дополнительное подтверждение продажи не используется.</div>
 <div class="row" style="margin-top:12px">
 <div><b>Фильтр слабой свечи</b><div class="small muted">Минимальное тело относительно диапазона</div></div>
 <select id="bodyFilter" onchange="changeBodyFilter(this.value)">
@@ -248,7 +243,7 @@ th{color:var(--muted);font-weight:normal}
 
 <section class="panel">
 <div class="row"><b>ГОЛОСОВОЙ ПОМОЩНИК</b><label><input type="checkbox" class="check" id="voiceOn" checked onchange="save()"> Голос включён</label></div>
-<div class="row" style="margin-top:10px"><span class="small muted">Громкость</span><input id="volume" type="range" min="0" max="1" step=".1" value=".8" onchange="save()"><button onclick="testVoice()">Проверить голос</button></div>
+<div class="row" style="margin-top:10px"><span class="small muted">Громкость</span><input id="volume" type="range" min="0" max="1" step=".1" value=".8"><button onclick="testVoice()">Проверить голос</button></div>
 <div class="small muted" id="soundStatus" style="margin-top:8px">Звук запускается нажатием кнопки.</div>
 <div class="small muted" style="margin-top:5px">Объявляются только исполненные виртуальные покупки и закрытия.</div>
 </section>
@@ -537,7 +532,7 @@ error=Error("Свечи не найдены на "+board);
 }catch(e){error=e}
 }
 throw error||Error("Не удалось загрузить свечи MOEX");
-}
+  }
 
 function closedBars(bars,tf){
 const t=now();
@@ -655,15 +650,22 @@ updateEquity(b,price);beep("BUY");announce("BUY",asset,tf,price,qty,0,source);sa
 return true;
 }
 function closePosition(b,asset,tf,price,time=now(),source="AUTO"){
-if(!b.position||!(price>0))return false;
-const p=b.position,gross=price*p.qty,sellFee=gross*SELL_COMMISSION;
-const pnl=gross-sellFee-p.entry*p.qty-(Number(p.buyFee)||0);
-b.cash+=gross-sellFee;b.realized=(Number(b.realized)||0)+pnl;
-b.closed.unshift({entry:p.entry,exit:price,qty:p.qty,buyFee:p.buyFee||0,sellFee,pnl,time,source:p.source||"AUTO",exitSource:source,opened:p.opened,tf});
+if(!b.position||!(Number(price)>0))return false;
+const p=b.position,qty=Math.max(0,Math.floor(Number(p.qty)||0)),entry=Number(p.entry);
+if(!qty||!(entry>0))return false;
+price=Number(price);
+const gross=price*qty,sellFee=gross*SELL_COMMISSION,buyFee=Number(p.buyFee)||entry*qty*BUY_COMMISSION;
+const pnl=gross-sellFee-entry*qty-buyFee;
+b.cash=(Number(b.cash)||0)+gross-sellFee;
+b.realized=(Number(b.realized)||0)+pnl;
+b.closed=Array.isArray(b.closed)?b.closed:[];
+b.closed.unshift({entry,exit:price,qty,buyFee,sellFee,pnl,time,source:p.source||"AUTO",exitSource:source,opened:p.opened,tf});
 b.closed=b.closed.slice(0,10000);
-logEvent(b,asset,tf,"SELL",price,pnl,time,p.qty,source);
-b.position=null;updateEquity(b,price);
-beep("SELL");announce("SELL",asset,tf,price,p.qty,pnl,source);save();
+/* Сначала снимаем открытую позицию, затем сохраняем закрытую сделку. */
+b.position=null;
+updateEquity(b,price);
+logEvent(b,asset,tf,"SELL",price,pnl,time,qty,source);
+beep("SELL");announce("SELL",asset,tf,price,qty,pnl,source);save();
 return true;
 }
 
@@ -694,21 +696,24 @@ if(c.dir===1){b.greenRun++;b.redRun=0}
 else{b.redRun++;b.greenRun=0}
 
 const buyConfirm=S.entryMode==="conservative"?2:1;
-const price=d.quote?.price>0?d.quote.price:c.close;
+/* Исполнение привязано к цене и времени именно этой закрытой HA-свечи. */
+const price=Number(c.close);
+const executionTime=Number(c.time)+tf*60000;
 const canBuy=signalAllowed(c)&&b.greenRun>=buyConfirm;
-const canSell=signalAllowed(c)&&b.redRun>=S.sellConfirm;
 
 if(previous===-1&&c.dir===1&&canBuy){
 if(!b.position&&S.auto[asset]&&S.intervals[tf]===true&&S.enabled[asset][tf]){
-openPosition(b,asset,tf,price,now(),"AUTO");
+openPosition(b,asset,tf,price,executionTime,"AUTO");
 b.lastReversal="ВВЕРХ";
 }
 }
 if(previous===1&&c.dir===-1){
 b.lastReversal="ВНИЗ";
 }
-if(b.position&&c.dir===-1&&canSell){
-closePosition(b,asset,tf,price,now(),"AUTO");
+/* Выход — на первой завершённой красной HA-свече. Фильтр тела и число подтверждений
+   применяются к входу, но не задерживают закрытие уже открытой позиции. */
+if(b.position&&c.dir===-1){
+closePosition(b,asset,tf,price,executionTime,"AUTO");
 }
 b.lastDir=c.dir;b.cursor=c.time;
 }
@@ -977,7 +982,7 @@ function render(){
 const d=S.data[S.asset]||emptyData(),b=book(),p=d.quote?.price;
 $("accountAsset").textContent=S.asset;$("journalAsset").textContent=S.asset;
 $("accountTF").textContent=tfName(S.tf).toUpperCase();$("signalTF").textContent=tfName(S.tf);
-$("entryMode").value=S.entryMode;$("sellConfirm").value=String(S.sellConfirm);$("bodyFilter").value=String(S.bodyFilter);
+$("entryMode").value=S.entryMode;$("bodyFilter").value=String(S.bodyFilter);
 TFS.forEach(t=>{$("tf-"+t).checked=S.intervals[t]===true});
 $("intervalStatus").textContent="Включено интервалов: "+TFS.filter(t=>S.intervals[t]).length+" из 8.";
 document.querySelectorAll("[data-tf]").forEach(x=>x.classList.toggle("active",Number(x.dataset.tf)===S.tf));
@@ -1016,7 +1021,7 @@ $("haReason").textContent="Зелёное направление Heikin Ashi. П
 }else{
 $("haSignal").textContent=b.position?"SELL · ЗАКРЫТИЕ ПОЗИЦИИ":"WAIT · НЕТ ПОЗИЦИИ";
 $("haSignal").className="signal "+(b.position?"red":"yellow");
-$("haReason").textContent="Красное направление Heikin Ashi. Продажа закрывает открытую позицию после заданного подтверждения.";
+$("haReason").textContent="Красное направление Heikin Ashi. Открытая позиция закрывается на первой завершённой красной свече.";
 }
 $("capital").textContent=money(b.cash+(b.position&&p?b.position.qty*p:0));
 $("cash").textContent=money(b.cash);$("profit").textContent=money(b.realized||0);
@@ -1061,3 +1066,6 @@ init();
 </script>
 </body>
 </html>
+  
+  
+  
