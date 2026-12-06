@@ -298,7 +298,7 @@ const tfName=t=>({1:"1 мин",5:"5 мин",15:"15 мин",30:"30 мин",60:"1 
 const bookKey=(a,t)=>a+"_"+t;
 
 function emptyBook(){
-return{cash:CAPITAL,realized:0,position:null,closed:[],events:[],marks:[],ha:[],cursor:0,haInitialized:false,lastDir:0,redRun:0,greenRun:0,lastSignalTime:0,peak:CAPITAL,maxDD:0,equity:CAPITAL,accountingVersion:2};
+return{cash:CAPITAL,realized:0,position:null,closed:[],events:[],marks:[],ha:[],cursor:0,haInitialized:false,lastDir:0,redRun:0,greenRun:0,buyArmed:false,lastSignalTime:0,peak:CAPITAL,maxDD:0,equity:CAPITAL,accountingVersion:2};
 }
 function emptyData(){
 return{bars:[],dailyBars:[],quote:null,price:null,board:"—",error:"",updated:0,dailyUpdated:0,historyLoaded:false};
@@ -364,6 +364,8 @@ if(!Number.isFinite(b.cursor))b.cursor=0;
 if(!Number.isFinite(b.lastDir))b.lastDir=0;
 if(!Number.isFinite(b.redRun))b.redRun=0;
 if(!Number.isFinite(b.greenRun))b.greenRun=0;
+/* Миграция старого счёта: после красной свечи разрешаем ждать подходящую зелёную. */
+if(typeof b.buyArmed!=="boolean")b.buyArmed=b.lastDir===-1;
 return b;
 }
 
@@ -397,7 +399,6 @@ assets.forEach(a=>{
 registerAsset(a,!!S.auto[a]);
 TFS.forEach(t=>{
 if(typeof S.enabled[a][t]!=="boolean")S.enabled[a][t]=true;
-});
 });
 TFS.forEach(t=>{
 if(typeof S.intervals[t]!=="boolean")S.intervals[t]=true;
@@ -468,7 +469,7 @@ assets.forEach(a=>{
 const tr=document.createElement("tr"),c=CFG[a];
 const name=document.createElement("td");name.textContent=a;tr.append(name);
 const desc=document.createElement("td");desc.textContent=c.name||a;tr.append(desc);
-  const action=document.createElement("td");
+const action=document.createElement("td");
 if(BUILTIN.includes(a)){action.textContent="Основной";action.className="muted"}
 else{
 const del=document.createElement("button");del.className="assetRemove";del.textContent="Удалить";
@@ -569,7 +570,7 @@ error=Error("Свечи не найдены на "+board);
 }catch(e){error=e}
 }
 throw error||Error("Не удалось загрузить свечи MOEX");
-  }
+}
 
 function closedBars(bars,tf){
 const t=now();
@@ -698,7 +699,6 @@ b.realized=(Number(b.realized)||0)+pnl;
 b.closed=Array.isArray(b.closed)?b.closed:[];
 b.closed.unshift({entry,exit:price,qty,buyFee:0,sellFee:0,pnl,time,source:p.source||"AUTO",exitSource:source,opened:p.opened,tf});
 b.closed=b.closed.slice(0,10000);
-/* Сначала снимаем открытую позицию, затем сохраняем закрытую сделку. */
 b.position=null;
 updateEquity(b,price);
 logEvent(b,asset,tf,"SELL",price,pnl,time,qty,source);
@@ -722,6 +722,7 @@ b.cursor=last(ha).time;
 b.lastDir=last(ha).dir;
 b.haInitialized=true;
 b.redRun=0;b.greenRun=0;
+b.buyArmed=b.lastDir===-1;
 save();return;
 }
 const fresh=ha.filter(c=>c.time>b.cursor);
@@ -729,30 +730,37 @@ if(!fresh.length)return;
 
 for(const c of fresh){
 const previous=b.lastDir;
-if(c.dir===1){b.greenRun++;b.redRun=0}
-else{b.redRun++;b.greenRun=0}
+if(c.dir===1){
+b.greenRun++;
+b.redRun=0;
+}else{
+b.redRun++;
+b.greenRun=0;
+b.buyArmed=true;
+}
 
+/* Вход может ждать сильную зелёную свечу после слабой первой зелёной. */
 const buyConfirm=S.entryMode==="conservative"?2:1;
-/* Исполнение привязано к цене и времени именно этой закрытой HA-свечи. */
-const price=Number(c.close);
+const price=Number(c.close); // Обычный close исходной свечи MOEX, не цена HA.
 const executionTime=Number(c.time)+tf*60000;
 const canBuy=signalAllowed(c)&&b.greenRun>=buyConfirm;
 
-if(previous===-1&&c.dir===1&&canBuy){
+if(c.dir===1&&b.buyArmed&&canBuy){
 if(!b.position&&S.auto[asset]&&S.intervals[tf]===true&&S.enabled[asset][tf]){
-openPosition(b,asset,tf,price,executionTime,"AUTO");
+if(openPosition(b,asset,tf,price,executionTime,"AUTO")){
 b.lastReversal="ВВЕРХ";
+b.buyArmed=false;
 }
 }
-if(previous===1&&c.dir===-1){
-b.lastReversal="ВНИЗ";
 }
-/* Выход — на первой завершённой красной HA-свече. Фильтр тела и число подтверждений
-   применяются к входу, но не задерживают закрытие уже открытой позиции. */
+if(previous===1&&c.dir===-1)b.lastReversal="ВНИЗ";
+
+/* Продажа всегда на первой завершённой красной свече, без фильтра тела. */
 if(b.position&&c.dir===-1){
 closePosition(b,asset,tf,price,executionTime,"AUTO");
 }
-b.lastDir=c.dir;b.cursor=c.time;
+b.lastDir=c.dir;
+b.cursor=c.time;
 }
 updateEquity(b,currentPrice||0);
 save();
@@ -793,8 +801,7 @@ setStatus("История обновлена. Котировки обновля�
 }catch(e){setStatus("Ошибка обновления истории: "+e.message)}
 finally{historyBusy=false;render()}
 }
-
-/* Секундное получение последних доступных биржевых котировок пакетами по режимам. */
+  /* Секундное получение последних доступных биржевых котировок пакетами по режимам. */
 let quoteBusy=false;
 async function refreshQuotes(){
 if(quoteBusy)return;
@@ -846,7 +853,8 @@ const b=book(),p=currentPrice();
 if(p===null){$("manualStatus").textContent="Пока нет доступной цены MOEX.";return}
 if(b.position){$("manualStatus").textContent="Позиция уже открыта.";return}
 if(openPosition(b,S.asset,S.tf,p,now(),"MANUAL")){
-$("manualStatus").textContent="Виртуальная покупка выполнена по цене "+fmt(p)+".";render();
+$("manualStatus").textContent="Виртуальная покупка выполнена по цене "+fmt(p)+".";
+render();
 }else $("manualStatus").textContent="Не удалось открыть виртуальную позицию.";
 }
 function manualSell(){
@@ -854,7 +862,8 @@ const b=book(),p=currentPrice();
 if(p===null){$("manualStatus").textContent="Пока нет доступной цены MOEX.";return}
 if(!b.position){$("manualStatus").textContent="Открытой позиции нет.";return}
 if(closePosition(b,S.asset,S.tf,p,now(),"MANUAL")){
-$("manualStatus").textContent="Виртуальная позиция закрыта по цене "+fmt(p)+".";render();
+$("manualStatus").textContent="Виртуальная позиция закрыта по цене "+fmt(p)+".";
+render();
 }else $("manualStatus").textContent="Не удалось закрыть виртуальную позицию.";
 }
 function resetCurrent(){
@@ -903,8 +912,10 @@ ctx.clearRect(0,0,w,h);
 const b=book(),candles=b.ha.slice(-100),d=S.data[S.asset],price=d.quote?.price;
 const L=55,R=75,T=18,B=25,CW=w-L-R,CH=h-T-B;
 if(!candles.length){
-ctx.fillStyle="#8da3b7";ctx.font="13px Arial";ctx.fillText("Ожидание свечей Heikin Ashi",15,35);
-$("haInfo").textContent="Свечи появятся после загрузки истории MOEX.";return;
+ctx.fillStyle="#8da3b7";ctx.font="13px Arial";
+ctx.fillText("Ожидание свечей Heikin Ashi",15,35);
+$("haInfo").textContent="Свечи появятся после загрузки истории MOEX.";
+return;
 }
 const vals=[];
 candles.forEach(c=>vals.push(c.haHigh,c.haLow));
@@ -924,26 +935,34 @@ candles.forEach((c,i)=>{
 const x=L+(i+.5)*step;
 const up=c.dir===1,color=up?"#20d69a":"#ff6478";
 const yo=Y(c.haOpen),yc=Y(c.haClose),yh=Y(c.haHigh),yl=Y(c.haLow);
-ctx.strokeStyle=color;ctx.lineWidth=1.3;ctx.beginPath();ctx.moveTo(x,yh);ctx.lineTo(x,yl);ctx.stroke();
+ctx.strokeStyle=color;ctx.lineWidth=1.3;
+ctx.beginPath();ctx.moveTo(x,yh);ctx.lineTo(x,yl);ctx.stroke();
 ctx.fillStyle=color;
 ctx.fillRect(x-cw/2,Math.min(yo,yc),cw,Math.max(2,Math.abs(yc-yo)));
 });
 if(price>0){
 const y=Y(price);
-ctx.strokeStyle="#ffc857";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(L,y);ctx.lineTo(w-R,y);ctx.stroke();
-ctx.fillStyle="#493817";ctx.fillRect(w-R+2,Math.max(T,Math.min(h-B-15,y-8)),R-4,16);
-ctx.fillStyle="#ffc857";ctx.font="bold 10px Arial";ctx.fillText(fmt(price),w-R+5,Math.max(T+11,Math.min(h-B-4,y+3)));
+ctx.strokeStyle="#ffc857";ctx.lineWidth=2;
+ctx.beginPath();ctx.moveTo(L,y);ctx.lineTo(w-R,y);ctx.stroke();
+ctx.fillStyle="#493817";
+ctx.fillRect(w-R+2,Math.max(T,Math.min(h-B-15,y-8)),R-4,16);
+ctx.fillStyle="#ffc857";ctx.font="bold 10px Arial";
+ctx.fillText(fmt(price),w-R+5,Math.max(T+11,Math.min(h-B-4,y+3)));
 }
 if(b.position){
 const y=Y(b.position.entry);
 ctx.save();ctx.setLineDash([6,4]);ctx.strokeStyle="#65a9ff";ctx.lineWidth=1.8;
 ctx.beginPath();ctx.moveTo(L,y);ctx.lineTo(w-R,y);ctx.stroke();ctx.restore();
-ctx.fillStyle="#65a9ff";ctx.font="bold 10px Arial";ctx.fillText("ВХОД "+fmt(b.position.entry),L+5,y-7);
+ctx.fillStyle="#65a9ff";ctx.font="bold 10px Arial";
+ctx.fillText("ВХОД "+fmt(b.position.entry),L+5,y-7);
 }
 const first=candles[0].time,lastTime=last(candles).time;
 b.marks.filter(m=>m.time>=first&&m.time<=lastTime+S.tf*60000).forEach(m=>{
-const i=candles.findIndex(c=>c.time>=m.time),x=L+(Math.max(0,i<0?candles.length-1:i)+.5)*step,y=Y(m.price),buy=m.type==="BUY";
-ctx.fillStyle=buy?"#20d69a":"#ff6478";ctx.beginPath();
+const i=candles.findIndex(c=>c.time>=m.time);
+const x=L+(Math.max(0,i<0?candles.length-1:i)+.5)*step;
+const y=Y(m.price),buy=m.type==="BUY";
+ctx.fillStyle=buy?"#20d69a":"#ff6478";
+ctx.beginPath();
 if(buy){ctx.moveTo(x,y-13);ctx.lineTo(x-7,y-3);ctx.lineTo(x+7,y-3)}
 else{ctx.moveTo(x,y+13);ctx.lineTo(x-7,y+3);ctx.lineTo(x+7,y+3)}
 ctx.closePath();ctx.fill();ctx.font="bold 10px Arial";ctx.textAlign="center";
@@ -958,14 +977,22 @@ const {ctx,w,h}=canvas("equity",145);
 ctx.clearRect(0,0,w,h);
 const b=book(),a=b.closed.slice().reverse(),v=[0];let sum=0;
 a.forEach(x=>{sum+=x.pnl;v.push(sum)});
-const min=Math.min(0,...v),max=Math.max(0,...v),r=max-min||1,y=n=>10+(max-n)/r*(h-20),zero=y(0);
-ctx.strokeStyle="#43586c";ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(0,zero);ctx.lineTo(w,zero);ctx.stroke();ctx.setLineDash([]);
+const min=Math.min(0,...v),max=Math.max(0,...v),r=max-min||1;
+const y=n=>10+(max-n)/r*(h-20),zero=y(0);
+ctx.strokeStyle="#43586c";ctx.setLineDash([4,4]);
+ctx.beginPath();ctx.moveTo(0,zero);ctx.lineTo(w,zero);ctx.stroke();
+ctx.setLineDash([]);
 if(a.length){
 ctx.strokeStyle="#20d69a";ctx.lineWidth=2;ctx.beginPath();
-v.forEach((n,i)=>{const x=8+i*(w-16)/Math.max(1,v.length-1);i?ctx.lineTo(x,y(n)):ctx.moveTo(x,y(n))});
-ctx.stroke();$("equityInfo").textContent="Закрытых сделок: "+a.length+" · Итог: "+money(sum);
+v.forEach((n,i)=>{
+const x=8+i*(w-16)/Math.max(1,v.length-1);
+i?ctx.lineTo(x,y(n)):ctx.moveTo(x,y(n));
+});
+ctx.stroke();
+$("equityInfo").textContent="Закрытых сделок: "+a.length+" · Итог: "+money(sum);
 }else{
-ctx.fillStyle="#8da3b7";ctx.font="11px Arial";ctx.fillText("Нет закрытых сделок",10,Math.max(15,zero-8));
+ctx.fillStyle="#8da3b7";ctx.font="11px Arial";
+ctx.fillText("Нет закрытых сделок",10,Math.max(15,zero-8));
 $("equityInfo").textContent="Результат появится после закрытия первой сделки.";
 }
 }
@@ -995,21 +1022,26 @@ else{floatLoss+=Math.abs(p);per[a].floating+=p}
 });
 per[a].total=per[a].profit-per[a].loss+per[a].floating;
 });
-$("totalProfit").textContent=money(profit);$("totalLoss").textContent=money(loss);
-$("floatProfit").textContent=money(floatProfit);$("floatLoss").textContent=money(floatLoss);
+$("totalProfit").textContent=money(profit);
+$("totalLoss").textContent=money(loss);
+$("floatProfit").textContent=money(floatProfit);
+$("floatLoss").textContent=money(floatLoss);
 const net=profit-loss+floatProfit-floatLoss;
-$("totalNet").textContent=money(net);$("totalNet").className=net>=0?"positive":"negative";
+$("totalNet").textContent=money(net);
+$("totalNet").className=net>=0?"positive":"negative";
 $("allPositions").textContent=positions;
 const body=$("assetStats");body.textContent="";
 Object.keys(per).sort().forEach(a=>{
 const tr=document.createElement("tr");
-[a,money(per[a].profit),money(per[a].loss),money(per[a].floating),money(per[a].total)].forEach((v,i)=>{
+[money(per[a].profit),money(per[a].loss),money(per[a].floating),money(per[a].total)].forEach((v,i)=>{
 const td=document.createElement("td");td.textContent=v;
-if(i===1||i===3)td.className="positive";
-if(i===2)td.className="negative";
-if(i===4)td.className=per[a].total>=0?"positive":"negative";
+if(i===0||i===2)td.className="positive";
+if(i===1)td.className="negative";
+if(i===3)td.className=per[a].total>=0?"positive":"negative";
 tr.append(td);
 });
+const first=document.createElement("td");first.textContent=a;
+tr.insertBefore(first,tr.firstChild);
 body.append(tr);
 });
 $("statsUpdated").textContent="Обновлено: "+new Date().toLocaleTimeString("ru-RU");
@@ -1018,8 +1050,10 @@ $("statsUpdated").textContent="Обновлено: "+new Date().toLocaleTimeStri
 function render(){
 const d=S.data[S.asset]||emptyData(),b=book(),p=d.quote?.price;
 $("accountAsset").textContent=S.asset;$("journalAsset").textContent=S.asset;
-$("accountTF").textContent=tfName(S.tf).toUpperCase();$("signalTF").textContent=tfName(S.tf);
-$("entryMode").value=S.entryMode;$("bodyFilter").value=String(S.bodyFilter);
+$("accountTF").textContent=tfName(S.tf).toUpperCase();
+$("signalTF").textContent=tfName(S.tf);
+$("entryMode").value=S.entryMode;
+$("bodyFilter").value=String(S.bodyFilter);
 TFS.forEach(t=>{$("tf-"+t).checked=S.intervals[t]===true});
 $("intervalStatus").textContent="Включено интервалов: "+TFS.filter(t=>S.intervals[t]).length+" из 8.";
 document.querySelectorAll("[data-tf]").forEach(x=>x.classList.toggle("active",Number(x.dataset.tf)===S.tf));
@@ -1049,40 +1083,63 @@ $("haLast").textContent=q?(dir===1?"ЗЕЛЁНАЯ":"КРАСНАЯ"):"—";
 $("haPrice").textContent=q?fmt(q.haClose)+" ₽":"—";
 $("reversal").textContent=b.lastReversal||"—";
 if(!q){
-$("haSignal").textContent="WAIT · ОЖИДАНИЕ";$("haSignal").className="signal yellow";
+$("haSignal").textContent="WAIT · ОЖИДАНИЕ";
+$("haSignal").className="signal yellow";
 $("haReason").textContent="Ожидание завершённых свечей Heikin Ashi.";
 }else if(dir===1){
 $("haSignal").textContent=b.position?"BUY · ПОЗИЦИЯ ОТКРЫТА":"BUY · ВОСХОДЯЩЕЕ НАПРАВЛЕНИЕ";
 $("haSignal").className="signal green";
-$("haReason").textContent="Зелёное направление Heikin Ashi. Покупка выполняется на первом зелёном сигнале после красного.";
+$("haReason").textContent="Зелёное направление Heikin Ashi. Слабая зелёная свеча не сбрасывает ожидание: вход выполняется на первой зелёной свече, прошедшей фильтр.";
 }else{
 $("haSignal").textContent=b.position?"SELL · ЗАКРЫТИЕ ПОЗИЦИИ":"WAIT · НЕТ ПОЗИЦИИ";
 $("haSignal").className="signal "+(b.position?"red":"yellow");
 $("haReason").textContent="Красное направление Heikin Ashi. Открытая позиция закрывается на первой завершённой красной свече.";
 }
 $("capital").textContent=money(b.cash+(b.position&&p?b.position.qty*p:0));
-$("cash").textContent=money(b.cash);$("profit").textContent=money(b.realized||0);
+$("cash").textContent=money(b.cash);
+$("profit").textContent=money(b.realized||0);
 $("trades").textContent=b.closed.length;
 const wins=b.closed.filter(x=>x.pnl>0).length;
 $("winrate").textContent=b.closed.length?(wins/b.closed.length*100).toFixed(1)+"%":"—";
 const floating=b.position&&p?floatingPnl(b.position,p):0;
-$("floating").textContent=money(floating);$("floating").className=floating>=0?"positive":"negative";
+$("floating").textContent=money(floating);
+$("floating").className=floating>=0?"positive":"negative";
 $("drawdown").textContent=money(b.maxDD||0);
 $("lastDeal").textContent=b.closed.length?money(b.closed[0].pnl):"—";
-$("manualBuy").disabled=!p||!!b.position;$("manualSell").disabled=!p||!b.position;
+$("manualBuy").disabled=!p||!!b.position;
+$("manualSell").disabled=!p||!b.position;
 $("positionBadge").textContent=b.position?"ОТКРЫТА":"НЕТ";
-$("position").textContent=b.position
-?"ПОЗИЦИЯ ОТКРЫТА · "+b.position.qty+" шт. · вход "+fmt(b.position.entry)+" ₽ · текущая "+(p?fmt(p):"—")+" ₽ · результат "+money(floating)
-:"Открытой позиции нет.";
+if(b.position){
+const entry=Number(b.position.entry)||0;
+const qty=Number(b.position.qty)||0;
+const current=p>0?Number(p):0;
+const invested=entry*qty;
+const marketValue=current>0?current*qty:0;
+const result=current>0?floatingPnl(b.position,current):0;
+$("position").textContent=
+"ПОЗИЦИЯ ОТКРЫТА · "+qty+" шт. · сумма покупки "+money(invested)+
+" · цена входа "+fmt(entry)+" ₽ · текущая цена "+(current>0?fmt(current)+" ₽":"нет котировки")+
+" · текущая стоимость "+(current>0?money(marketValue):"—")+
+" · плавающий результат "+(current>0?money(result):"—")+
+" · НЕ ЗАФИКСИРОВАНО. Убыток или прибыль фиксируется только при продаже.";
+}else{
+$("position").textContent="Открытой позиции нет. Реализованный результат учитывается только по закрытым сделкам.";
+}
 const body=$("journal");body.textContent="";
 if(!b.events.length){
-const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=6;td.textContent="Сделок пока нет";tr.append(td);body.append(tr);
+const tr=document.createElement("tr"),td=document.createElement("td");
+td.colSpan=6;td.textContent="Сделок пока нет";tr.append(td);body.append(tr);
 }else b.events.slice(0,100).forEach(e=>{
 const tr=document.createElement("tr");
-[new Date(e.time).toLocaleString("ru-RU"),e.type==="BUY"?"ПОКУПКА":"ПРОДАЖА",tfName(e.tf),fmt(e.price),e.qty||"—",e.type==="SELL"?money(e.pnl):"—"].forEach((v,i)=>{
+[
+new Date(e.time).toLocaleString("ru-RU"),
+e.type==="BUY"?"ПОКУПКА":"ПРОДАЖА",
+tfName(e.tf),fmt(e.price),e.qty||"—",
+e.type==="SELL"?money(e.pnl):"Открыта · не убыток"
+].forEach((v,i)=>{
 const td=document.createElement("td");td.textContent=v;
 if(i===1)td.className=e.type==="BUY"?"positive":"negative";
-if(i===5)td.className=e.pnl>=0?"positive":"negative";
+if(i===5)td.className=e.type==="BUY"?"muted":(e.pnl>=0?"positive":"negative");
 tr.append(td);
 });
 body.append(tr);
@@ -1091,7 +1148,8 @@ drawHA();drawEquity();allStats();updateLamps();
 }
 
 function init(){
-$("voiceOn").checked=S.voice;$("volume").value=String(S.volume);
+$("voiceOn").checked=S.voice;
+$("volume").value=String(S.volume);
 renderAssetControls();tvUpdate();render();
 setStatus("Приложение запущено. Подключение к MOEX ISS...");
 refreshAll();refreshQuotes();
