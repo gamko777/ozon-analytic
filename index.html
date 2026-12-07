@@ -1,23 +1,1039 @@
-<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SNIPER AI MOEX Paper Trader</title>
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="theme-color" content="#081321">
+<title>SNIPER AI 3.0 — Virtual Terminal</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#08111d;color:#e7eef7;font:14px system-ui;padding:12px}h1{font-size:20px}b.gold{color:#f2c96c}.box{background:#101d2c;border:1px solid #26394d;border-radius:12px;padding:12px;margin:10px 0}.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.v{font-size:22px;font-weight:bold;margin:6px 0}.muted{color:#91a5bb;font-size:11px}button,input,select{padding:9px;background:#1a2c41;color:#fff;border:1px solid #36506a;border-radius:8px;margin:3px}button{font-weight:bold}canvas{width:100%;height:230px}table{width:100%;min-width:540px;border-collapse:collapse;font-size:12px}td,th{padding:7px;border-bottom:1px solid #26394d;text-align:left}.scroll{overflow:auto}.green{color:#36d6a0}.red{color:#ff657c}
-</style><h1>SNIPER <b class="gold">AI</b> · MOEX ISS PAPER TRADER</h1>
-<div class="box muted">Публичные MOEX ISS данные могут быть задержанными. Polling раз в секунду не означает новые данные каждую секунду. Виртуальные сделки, не брокерские заявки. Возможен отказ CORS браузера; в этом случае потребуется сервер-посредник.</div>
-<div class="grid"><div class="box"><div class="muted">Equity</div><div class="v" id="equity">1 000 000 ₽</div></div><div class="box"><div class="muted">Закрытый P/L</div><div class="v green" id="pnl">+0 ₽</div></div><div class="box"><div class="muted">Цена / тикер</div><div class="v" id="price">—</div><div class="muted" id="qtime">—</div></div><div class="box"><div class="muted">Статус</div><div class="v" id="status">ОСТАНОВЛЕН</div><div class="muted" id="conn">Подключение…</div></div></div>
-<div class="box"><canvas id="chart"></canvas><div><select id="ticker"><option>OZON</option><option>SBER</option><option>LKOH</option><option>GAZP</option><option>YDEX</option><option>T</option></select><input id="qty" type="number" value="1" min="1" title="Количество"><input id="fee" type="number" value=".05" step=".01" title="Комиссия %"><input id="poll" type="number" value="1" min="1" max="60" title="Опрос секунд"><button id="start">▶ Запустить</button><button id="stop">■ Стоп</button><button id="once">↻ Обновить</button></div></div>
-<div class="box"><h3>Сигнал · Heikin Ashi</h3><p id="signal">Ожидание</p><p>Тренд: <b id="trend">—</b></p><p>Bid/Offer: <b id="ba">—</b></p><p>Позиция: <b id="position">НЕТ</b></p><p>Нереализованный P/L: <b id="unreal">—</b></p><p class="muted">BUY: первая закрытая зелёная HA после красной, если позиция отсутствует. SELL: первая красная после зелёной при открытой позиции. Сигналы и исполнение являются упрощённой моделью.</p><p class="red" id="err"></p></div>
-<div class="box"><h3>Журнал сделок</h3><div class="scroll"><table><thead><tr><th>Время</th><th>Сторона</th><th>Цена</th><th>Шт.</th><th>Комиссия</th><th>P/L</th><th>Причина</th></tr></thead><tbody id="log"><tr><td colspan="7">Сделок пока нет</td></tr></tbody></table></div><button id="reset">Сбросить виртуальный счёт</button></div>
+:root{
+ --bg:#081321;--panel:#101f30;--panel2:#14283b;
+ --line:#294157;--text:#e8f0f8;--muted:#91a6ba;
+ --green:#20d69a;--red:#ff6478;--amber:#ffc857;--blue:#68adff;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);
+ font:14px Arial,sans-serif}
+header{padding:16px;background:#0c1a29;border-bottom:1px solid var(--line)}
+h1{font-size:20px;margin:0 0 5px}
+.sub{font-size:10px;letter-spacing:1px;color:var(--muted)}
+main{max-width:1050px;margin:auto;padding:10px}
+.panel{background:var(--panel);border:1px solid var(--line);
+ border-radius:13px;padding:13px;margin-bottom:10px}
+.row{display:flex;justify-content:space-between;align-items:center;
+ gap:8px;flex-wrap:wrap}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+ gap:8px;margin-top:10px}
+.metric{background:#0b1927;border-radius:9px;padding:10px;min-width:0}
+.metric span{font-size:11px;color:var(--muted)}
+.metric b{display:block;font-size:17px;margin-top:5px;overflow-wrap:anywhere}
+.price{font-size:29px;font-weight:bold;margin:12px 0}
+.badge{font-size:10px;padding:5px 8px;border-radius:6px;background:#203448}
+.green{color:var(--green)}.red{color:var(--red)}
+.amber{color:var(--amber)}.muted{color:var(--muted)}
+button,input,select{background:var(--panel2);border:1px solid var(--line);
+ color:var(--text);border-radius:8px;padding:10px;font-size:13px}
+button{cursor:pointer}
+button:disabled{opacity:.4}
+.controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.controls input{min-width:0;flex:1}
+.buy{color:var(--green);border-color:var(--green);background:#10382f;font-weight:bold}
+.sell{color:var(--red);border-color:var(--red);background:#3a202b;font-weight:bold}
+.trade{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+canvas{display:block;width:100%;height:280px;background:#091522;
+ border-radius:8px;margin-top:10px}
+.small{font-size:11px;line-height:1.5}
+.scroll{overflow-x:auto;margin-top:8px}
+table{width:100%;border-collapse:collapse;font-size:11px;min-width:570px}
+th,td{text-align:left;padding:8px 5px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:normal}
+.positive{color:var(--green)}.negative{color:var(--red)}
+.footer{text-align:center;color:var(--muted);font-size:10px;padding:12px}
+@media(min-width:650px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:360px){.trade{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+ <h1>SNIPER AI <span class="green">3.0</span></h1>
+ <div class="sub">MOEX ISS · HEIKIN ASHI · VIRTUAL TRADING TERMINAL</div>
+</header>
+
+<main>
+
+<section class="panel">
+ <div class="row">
+  <b>ПОДКЛЮЧЕНИЕ MOEX</b>
+  <span id="connection" class="badge amber">ПОДКЛЮЧЕНИЕ…</span>
+ </div>
+ <div class="controls">
+  <input id="ticker" value="OZON" maxlength="16" aria-label="Тикер">
+  <select id="interval">
+   <option value="1">1 минута</option>
+   <option value="5" selected>5 минут</option>
+   <option value="15">15 минут</option>
+   <option value="30">30 минут</option>
+   <option value="60">1 час</option>
+   <option value="1440">1 день</option>
+  </select>
+  <button id="load">ЗАГРУЗИТЬ</button>
+ </div>
+ <div class="price" id="lastPrice">—</div>
+ <div class="row small muted">
+  <span>Последняя цена MOEX</span>
+  <b id="quoteTime">—</b>
+ </div>
+ <div class="row small muted">
+  <span>Возраст котировки</span>
+  <b id="quoteAge">—</b>
+ </div>
+ <div class="small muted" id="quoteSource" style="margin-top:8px">
+  Источник: MOEX ISS
+ </div>
+</section>
+
+<section class="panel">
+ <div class="row">
+  <b>КОНТРОЛЬ ДАННЫХ</b>
+  <span id="dataState" class="badge amber">ОЖИДАНИЕ</span>
+ </div>
+ <div class="grid">
+  <div class="metric"><span>Количество свечей</span><b id="barCount">0</b></div>
+  <div class="metric"><span>Последняя свеча</span><b id="barTime">—</b></div>
+  <div class="metric"><span>Режим MOEX</span><b id="board">—</b></div>
+  <div class="metric"><span>Ошибки загрузки</span><b id="errors">0</b></div>
+ </div>
+ <p id="diagnostic" class="small muted">Ожидание данных MOEX.</p>
+</section>
+
+<section class="panel">
+ <div class="row">
+  <b>HEIKIN ASHI</b>
+  <span id="signalBadge" class="badge amber">WAIT</span>
+ </div>
+ <canvas id="chart"></canvas>
+ <div class="grid">
+  <div class="metric"><span>Направление</span><b id="trend">—</b></div>
+  <div class="metric"><span>Последний сигнал</span><b id="signal">WAIT</b></div>
+  <div class="metric"><span>Время сигнала</span><b id="signalTime">—</b></div>
+  <div class="metric"><span>Тип сигнала</span><b>ЗАКРЫТАЯ HA</b></div>
+ </div>
+ <p class="small muted">
+ BUY — первая закрытая зелёная HA-свеча после красной.
+ SELL — первая закрытая красная HA-свеча после зелёной.
+ Незавершённая свеча не создаёт торговый сигнал.
+ </p>
+</section>
+
+<section class="panel">
+ <div class="row">
+  <b>ВИРТУАЛЬНЫЙ СЧЁТ</b>
+  <span class="badge">БЕЗ РЕАЛЬНЫХ ЗАЯВОК</span>
+ </div>
+ <div class="grid">
+  <div class="metric"><span>Свободные средства</span><b id="cash">1 000 000 ₽</b></div>
+  <div class="metric"><span>Стоимость позиции</span><b id="positionValue">0 ₽</b></div>
+  <div class="metric"><span>Реализованный P/L</span><b id="realized">0 ₽</b></div>
+  <div class="metric"><span>Плавающий P/L</span><b id="floating">0 ₽</b></div>
+  <div class="metric"><span>Общий результат</span><b id="totalPL">0 ₽</b></div>
+  <div class="metric"><span>Итоговый капитал</span><b id="equity">1 000 000 ₽</b></div>
+ </div>
+ <div id="positionText" class="small muted" style="margin-top:10px">
+  Открытой позиции нет.
+ </div>
+ <div class="trade">
+  <button id="buy" class="buy">▲ КУПИТЬ</button>
+  <button id="sell" class="sell">▼ ПРОДАТЬ</button>
+ </div>
+ <div class="controls">
+  <label class="small muted">
+   Количество акций
+   <input id="quantity" type="number" min="1" step="1" value="10" style="width:90px">
+  </label>
+  <button id="auto">АВТО: ВЫКЛ</button>
+ </div>
+ <p class="small muted">
+ Начальный капитал: 1 000 000 ₽. Комиссия: 0 ₽.
+ Одна открытая позиция на выбранный инструмент и интервал.
+ </p>
+</section>
+
+<section class="panel">
+ <div class="row">
+  <b>ЖУРНАЛ ИСПОЛНЕНИЯ</b>
+  <button id="export">ЭКСПОРТ CSV</button>
+ </div>
+ <div class="scroll">
+  <table>
+   <thead>
+    <tr>
+     <th>Время</th><th>Операция</th><th>Тикер</th>
+     <th>Цена</th><th>Кол-во</th><th>Результат</th><th>Причина</th>
+    </tr>
+   </thead>
+   <tbody id="journal">
+    <tr><td colspan="7">Операций пока нет</td></tr>
+   </tbody>
+  </table>
+ </div>
+</section>
+
+<section class="panel">
+ <b>ПРАВИЛА ТЕРМИНАЛА</b>
+ <ul class="small muted">
+  <li>Котировки и свечная история проверяются раздельно.</li>
+  <li>Повторная обработка одной закрытой свечи запрещена.</li>
+  <li>Автоматическая сделка возможна только по новому сигналу.</li>
+  <li>Продажа закрывает существующую позицию.</li>
+  <li>При отсутствии проверенной цены сделка не выполняется.</li>
+  <li>Журнал и состояние счёта сохраняются в браузере.</li>
+ </ul>
+</section>
+
+<div class="footer">
+ SNIPER AI 3.0 · MOEX ISS · VIRTUAL ONLY<br>
+ Виртуальная торговля. Брокерские заявки не отправляются.
+</div>
+</main>
+
 <script>
-(()=>{const $=x=>document.getElementById(x),f=n=>(+n||0).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₽';let cash=1e6,real=0,pos=null,active=false,timer=null,px=null,bid=null,offer=null,candles=[],lastCandle='',logs=[];
-const base=()=>`https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQBR/securities/${encodeURIComponent($('ticker').value)}`;
-async function json(u){let r=await fetch(u,{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);return r.json()}
-async function update(){try{let [q,c]=await Promise.all([json(base()+'.json?iss.meta=off&iss.only=marketdata&marketdata.columns=SECID,LAST,BID,OFFER,MARKETPRICE,UPDATETIME'),json(base()+'/candles.json?interval=1&iss.meta=off&iss.only=candles&candles.columns=open,close,high,low,volume,begin,end')]);let md=q.marketdata,co=md.columns,row=md.data.at(-1),v={};co.forEach((k,i)=>v[k]=row[i]);px=+(v.LAST||v.MARKETPRICE);if(!(px>0))throw Error('ISS не вернул LAST');bid=+v.BID>0?+v.BID:px;offer=+v.OFFER>0?+v.OFFER:px;$('price').textContent=$('ticker').value+' '+f(px);$('qtime').textContent='Биржевое время '+(v.UPDATETIME||'—');$('ba').textContent=f(bid)+' / '+f(offer);$('conn').textContent='MOEX ISS: данные получены';let cc=c.candles,cols=cc.columns;candles=cc.data.map(r=>{let x={};cols.forEach((k,i)=>x[k]=r[i]);return{open:+x.open,close:+x.close,high:+x.high,low:+x.low,begin:x.begin}}).filter(x=>[x.open,x.close,x.high,x.low].every(Number.isFinite));chart();strategy();stats()}catch(e){$('conn').textContent='ISS / сеть недоступны';$('err').textContent=e.message;console.warn(e)}}
-function ha(){let a=[];candles.forEach((c,i)=>{let o=i?(a[i-1].open+a[i-1].close)/2:(c.open+c.close)/2,cl=(c.open+c.high+c.low+c.close)/4;a.push({open:o,close:cl,begin:c.begin})});return a}
-function strategy(){if(candles.length<2)return;let a=ha(),c=a.at(-1),p=a.at(-2);$('trend').textContent=c.close>c.open?'Зелёная HA':c.close<c.open?'Красная HA':'Дожи';if(c.begin===lastCandle)return;lastCandle=c.begin;if(c.close>c.open&&p.close<=p.open&&!pos){$('signal').textContent='BUY · разворот HA вверх';if(active)buy()}else if(c.close<c.open&&p.close>=p.open&&pos){$('signal').textContent='SELL · разворот HA вниз';if(active)sell('HA разворот вниз')}else $('signal').textContent='Ожидание'}
-function buy(){let n=Math.max(1,Math.floor(+$('qty').value||1)),p=offer||px,fee=p*n*(+$('fee').value||0)/100;if(p*n+fee>cash){$('signal').textContent='BUY: недостаточно кэша';return}cash-=p*n+fee;pos={n,p,fee};add('BUY',p,n,fee,null,'HA разворот вверх');stats()}
-function sell(reason){if(!pos)return;let p=bid||px,fee=p*pos.n*(+$('fee').value||0)/100,pl=(p-pos.p)*pos.n-pos.fee-fee;cash+=p*pos.n-fee;real+=pl;add('SELL',p,pos.n,fee,pl,reason);pos=null;stats()}
-function stats(){if(pos){let p=bid||px,pl=(p-pos.p)*pos.n-pos.fee-p*pos.n*(+$('fee').value||0)/100;$('position').textContent=pos.n+' акц. вход '+f(pos.p);$('unreal').textContent=f(pl);if(active){let percent=(p-pos.p)/pos.p*100;if(percent<=-1.5)sell('Стоп −1,5%');else if(percent>=3)sell('Тейк +3%')}}else{$('position').textContent='НЕТ';$('unreal').textContent='—'}$('equity').textContent=f(cash+(pos?(px||pos.p)*pos.n:0));$('pnl').textContent=(real>=0?'+':'')+f(real)}
-function add(side,p,n,fee,pl,why){logs.unshift({t:new Date().toLocaleString('ru-RU'),side,p,n,fee,pl,why});logs=logs.slice(0,200);$('log').innerHTML=logs.map(x=>`<tr><td>${x.t}</td><td class="${x.side==='BUY'?'green':'red'}">${x.side}</td><td>${f(x.p)}</td><td>${x.n}</td><td>${f(x.fee)}</td><td>${x.pl==null?'—':f(x.pl)}</td><td>${x.why}</td></tr>`).join('');try{localStorage.setItem('sniperDemoLog',JSON.stringify(logs));localStorage.setItem('sniperDemoState',JSON.stringify({cash,real,pos}))}catch(e){}}
-function chart(){let c=$('chart'),x=c.getContext('2d'),w=c.clientWidth,h=c.clientHeight,d=devicePixelRatio||1;c.width=w*d;c.height=h*d;x.scale(d,d);x.clearRect(0,0,w,h);let a=candles.slice(-60);if(!a.length){x.fillText('Ожидаются свечи MOEX ISS',10,20);return}let lo=Math.min(...a.map(z=>z.low)),hi=Math.max(...a.map(z=>z.high)),pad=(hi-lo)*.1||1;lo-=pad;hi+=pad;let step=w/a.length,bw=Math.max(2,step*.6);a.forEach((z,i)=>{let xx=i*step+step/2,y1=h-(z.open-lo)/(hi-lo)*h,y2=h-(z.close-lo)/(hi-lo)*h,yh=h-(z.high-lo)/(hi-lo)*h,yl=h-(z.low-lo)/(hi-lo)*h;x.strokeStyle=x.fillStyle=z.close>=z.open?'#36d6a0':'#ff657c';x.beginPath();x.moveTo(xx,yh);x.lineTo(xx,yl);x.stroke();x.fillRect(xx-bw/2,Math.min(y1,y2),bw,Math.max(1,Math.abs(y2-y1)))})}
-$('start').onclick=()=>{active=true;$('status').textContent='АКТИВЕН · PAPER';update();timer=setInterval(update,Math.max(1,Math.min(60,+$('poll').value||1))*1000)};$('stop').onclick=()=>{active=false;clearInterval(timer);$('status').textContent='ОСТАНОВЛЕН'};$('once').onclick=update;$('ticker').onchange=()=>{pos=null;lastCandle='';update()};$('reset').onclick=()=>{if(confirm('Сбросить баланс и журнал?')){cash=1e6;real=0;pos=null;logs=[];$('log').innerHTML='';localStorage.removeItem('sniperDemoLog');localStorage.removeItem('sniperDemoState');stats()}};try{logs=JSON.parse(localStorage.getItem('sniperDemoLog')||'[]');let s=JSON.parse(localStorage.getItem('sniperDemoState')||'null');if(s){cash=s.cash||1e6;real=s.real||0;pos=s.pos||null}}catch(e){}update();window.onresize=chart})();
-</script></html>
+"use strict";
+
+const $ = id => document.getElementById(id);
+const STORAGE_KEY = "sniper_ai_30_terminal_v1";
+const INITIAL_CAPITAL = 1000000;
+const REFRESH_MS = 15000;
+
+let state = {
+ cash: INITIAL_CAPITAL,
+ realized: 0,
+ position: null,
+ closed: [],
+ journal: [],
+ auto: false,
+ lastProcessed: {},
+ lastSignal: "WAIT",
+ lastSignalTime: null,
+ quote: null,
+ errors: 0,
+ accounts: {}
+};
+
+let bars = [];
+let ha = [];
+let loading = false;
+let timer = null;
+let lastBoard = "—";
+let activeAccountKey = "";
+
+function formatNumber(n){
+ return Number(n || 0).toLocaleString("ru-RU",{
+  minimumFractionDigits:2,
+  maximumFractionDigits:2
+ });
+}
+
+function money(n){
+ return formatNumber(n) + " ₽";
+}
+
+function formatDate(value){
+ if(!value) return "—";
+ const d = new Date(value);
+ return isNaN(d.getTime()) ? String(value) :
+  d.toLocaleString("ru-RU");
+}
+
+function getTicker(){
+ return $("ticker").value.trim().toUpperCase();
+}
+
+function getInterval(){
+ return Number($("interval").value);
+}
+
+function accountKey(){
+ return getTicker() + "_" + getInterval();
+}
+
+function saveState(){
+ try{
+  state.accounts[activeAccountKey] = {
+   cash:state.cash,
+   realized:state.realized,
+   position:state.position,
+   closed:state.closed,
+   journal:state.journal,
+   auto:state.auto,
+   lastProcessed:state.lastProcessed[activeAccountKey] || 0
+  };
+  localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
+ }catch(e){
+  $("diagnostic").textContent =
+   "Ошибка сохранения данных: " + e.message;
+ }
+}
+
+function restoreState(){
+ try{
+  const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+  if(saved && typeof saved === "object"){
+   state = {...state,...saved};
+  }
+ }catch(e){}
+}
+
+function switchAccount(){
+ const next = accountKey();
+ if(next === activeAccountKey) return;
+ if(activeAccountKey) saveState();
+ activeAccountKey = next;
+
+ const a = state.accounts[next];
+ if(a){
+  state.cash = a.cash;
+  state.realized = a.realized;
+  state.position = a.position;
+  state.closed = a.closed || [];
+  state.journal = a.journal || [];
+  state.auto = !!a.auto;
+  state.lastProcessed[next] = a.lastProcessed || 0;
+ }else{
+  state.cash = INITIAL_CAPITAL;
+  state.realized = 0;
+  state.position = null;
+  state.closed = [];
+  state.journal = [];
+  state.auto = false;
+  state.lastProcessed[next] = 0;
+ }
+ $("auto").textContent = "АВТО: " + (state.auto?"ВКЛ":"ВЫКЛ");
+}
+
+function moexURL(path,params={}){
+ const u = new URL("https://iss.moex.com/iss/" + path);
+ for(const [k,v] of Object.entries(params)){
+  u.searchParams.set(k,v);
+ }
+ u.searchParams.set("iss.meta","off");
+ return u.toString();
+}
+
+async function fetchJSON(url){
+ const response = await fetch(url,{cache:"no-store"});
+ if(!response.ok) throw new Error("HTTP " + response.status);
+ return await response.json();
+}
+
+function getTable(json,name){
+ const t = json && json[name];
+ return t && Array.isArray(t.data) ? t.data : [];
+}
+
+function getColumns(json,name){
+ const t = json && json[name];
+ return t && Array.isArray(t.columns) ? t.columns : [];
+}
+
+function getColumnValue(columns,row,name){
+ const index = columns.indexOf(name);
+ return index < 0 ? null : row[index];
+}
+
+function toNumber(value){
+ const n = Number(value);
+ return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/* Получение минутной истории MOEX ISS.
+   Выбранный интервал будет собран из минутных свечей локально. */
+
+async function loadRawCandles(){
+ const ticker = getTicker();
+ const from = new Date(Date.now()-1000*60*60*24*14)
+  .toISOString().slice(0,10);
+
+ const path =
+  "engines/stock/markets/shares/securities/" +
+  encodeURIComponent(ticker) + "/candles.json";
+
+ const json = await fetchJSON(moexURL(path,{
+  "from":from,
+  "interval":1,
+  "limit":500
+ }));
+
+ const rows = getTable(json,"candles");
+ const columns = getColumns(json,"candles");
+
+ if(!rows.length){
+  throw new Error("MOEX ISS не вернула минутные свечи для " + ticker);
+ }
+
+ const result = rows.map(row=>({
+  open:Number(getColumnValue(columns,row,"open")),
+  close:Number(getColumnValue(columns,row,"close")),
+  high:Number(getColumnValue(columns,row,"high")),
+  low:Number(getColumnValue(columns,row,"low")),
+  volume:Number(getColumnValue(columns,row,"volume") || 0),
+  value:Number(getColumnValue(columns,row,"value") || 0),
+  begin:getColumnValue(columns,row,"begin"),
+  end:getColumnValue(columns,row,"end")
+ })).filter(b=>
+  [b.open,b.close,b.high,b.low].every(Number.isFinite) &&
+  b.begin
+ ).sort((a,b)=>new Date(a.begin)-new Date(b.begin));
+
+ if(!result.length) throw new Error("В свечах MOEX нет корректных OHLC.");
+ return result;
+}
+
+/* Агрегация минутных свечей в выбранный интервал. */
+
+function aggregateCandles(source,minutes){
+ if(minutes === 1) return source.slice();
+
+ const result = new Map();
+
+ for(const b of source){
+  const time = new Date(b.begin).getTime();
+  if(!Number.isFinite(time)) continue;
+
+  const bucket = minutes === 1440
+   ? new Date(new Date(b.begin).getFullYear(),
+      new Date(b.begin).getMonth(),
+      new Date(b.begin).getDate()).getTime()
+   : Math.floor(time/(minutes*60000))*minutes*60000;
+
+  let item = result.get(bucket);
+
+  if(!item){
+   item = {
+    open:b.open,high:b.high,low:b.low,close:b.close,
+    volume:b.volume,value:b.value,
+    begin:new Date(bucket).toISOString(),
+    end:new Date(bucket+(minutes===1440?86400000:minutes*60000)).toISOString()
+   };
+   result.set(bucket,item);
+  }else{
+   item.high = Math.max(item.high,b.high);
+   item.low = Math.min(item.low,b.low);
+   item.close = b.close;
+   item.volume += b.volume;
+   item.value += b.value;
+  }
+ }
+
+ return Array.from(result.values()).sort((a,b)=>
+  new Date(a.begin)-new Date(b.begin));
+}
+
+/* Получение текущей цены с рынка MOEX.
+   Используются реальные поля ответа ISS, а не случайная цена. */
+
+async function loadMarketQuote(){
+ const ticker = getTicker();
+ const path =
+  "engines/stock/markets/shares/securities/" +
+  encodeURIComponent(ticker) + ".json";
+
+ const json = await fetchJSON(moexURL(path));
+ const rows = getTable(json,"marketdata");
+ const columns = getColumns(json,"marketdata");
+
+ if(!rows.length){
+  throw new Error("MOEX ISS не вернула рыночные данные.");
+ }
+
+ let selected = null;
+
+ for(const row of rows){
+  const board = getColumnValue(columns,row,"BOARDID");
+  if(board === "TQBR"){
+   selected = row;
+   break;
+  }
+ }
+
+ if(!selected) selected = rows[0];
+
+ const board = getColumnValue(columns,selected,"BOARDID");
+ const fields = [
+  "LAST","LCURRENTPRICE","MARKETPRICE","MARKETPRICE2"
+ ];
+
+ let price = null;
+ let priceField = "";
+
+ for(const field of fields){
+  const value = toNumber(getColumnValue(columns,selected,field));
+  if(value){
+   price = value;
+   priceField = field;
+   break;
+  }
+ }
+
+ if(!price){
+  throw new Error("В ответе MOEX отсутствует доступная цена LAST/MARKETPRICE.");
+ }
+
+ const serverTime =
+  getColumnValue(columns,selected,"SYSTIME") ||
+  getColumnValue(columns,selected,"UPDATETIME") ||
+  new Date().toISOString();
+
+ return {
+  price,
+  time:serverTime,
+  board:board || "не определена",
+  field:priceField,
+  receivedAt:Date.now()
+ };
+}
+
+/* Heikin Ashi */
+
+function buildHeikinAshi(source){
+ const result = [];
+ let previousOpen = null;
+ let previousClose = null;
+
+ for(const b of source){
+  const close = (b.open+b.high+b.low+b.close)/4;
+  const open = previousOpen === null
+   ? (b.open+b.close)/2
+   : (previousOpen+previousClose)/2;
+
+  const high = Math.max(b.high,open,close);
+  const low = Math.min(b.low,open,close);
+
+  result.push({
+   ...b,
+   haOpen:open,
+   haClose:close,
+   haHigh:high,
+   haLow:low,
+   green:close >= open
+  });
+
+  previousOpen = open;
+  previousClose = close;
+ }
+
+ return result;
+}
+
+function lastCompletedIndex(){
+ if(ha.length < 2) return -1;
+
+ const now = Date.now();
+ const interval = getInterval();
+
+ for(let i=ha.length-1;i>=0;i--){
+  const end = new Date(ha[i].end).getTime();
+  if(Number.isFinite(end) && end <= now) return i;
+ }
+
+ return -1;
+}
+
+function lastCompletedCandle(){
+ const index = lastCompletedIndex();
+ return index < 0 ? null : ha[index];
+}
+
+function drawChart(){
+ const canvas = $("chart");
+ const ctx = canvas.getContext("2d");
+ const width = canvas.clientWidth || 300;
+ const height = 280;
+ const ratio = window.devicePixelRatio || 1;
+
+ canvas.width = width*ratio;
+ canvas.height = height*ratio;
+ ctx.setTransform(ratio,0,0,ratio,0,0);
+ ctx.clearRect(0,0,width,height);
+
+ if(!ha.length) return;
+
+ const list = ha.slice(-70);
+ let min = Math.min(...list.map(x=>x.haLow));
+ let max = Math.max(...list.map(x=>x.haHigh));
+ if(max <= min) max = min+1;
+
+ const pad = 12;
+ const plotHeight = height-25;
+ const step = (width-pad*2)/list.length;
+ const y = value=>pad+(max-value)/(max-min)*plotHeight;
+
+ list.forEach((b,i)=>{
+  const x = pad+i*step+step/2;
+  const color = b.green ? "#20d69a" : "#ff6478";
+
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x,y(b.haHigh));
+  ctx.lineTo(x,y(b.haLow));
+  ctx.stroke();
+
+  const top = y(Math.max(b.haOpen,b.haClose));
+  const bottom = y(Math.min(b.haOpen,b.haClose));
+  const candleWidth = Math.max(3,step*.55);
+  ctx.fillRect(x-candleWidth/2,top,candleWidth,
+   Math.max(1,bottom-top));
+ });
+
+ if(state.quote){
+  const price = state.quote.price;
+  const lineY = y(price);
+  if(lineY>=pad && lineY<=height){
+   ctx.strokeStyle = "#ffc857";
+   ctx.setLineDash([5,4]);
+   ctx.beginPath();
+   ctx.moveTo(0,lineY);
+   ctx.lineTo(width,lineY);
+   ctx.stroke();
+   ctx.setLineDash([]);
+  }
+ }
+}
+
+function renderJournal(){
+ const rows = state.journal.slice().reverse().slice(0,150);
+ $("journal").innerHTML = rows.length
+  ? rows.map(x=>`
+   <tr>
+    <td>${formatDate(x.time)}</td>
+    <td class="${x.side==="BUY"?"green":"red"}">${x.side}</td>
+    <td>${x.ticker}</td>
+    <td>${money(x.price)}</td>
+    <td>${x.qty}</td>
+    <td>${x.pnl===null?"—":money(x.pnl)}</td>
+    <td>${x.reason}</td>
+   </tr>`).join("")
+  : '<tr><td colspan="7">Операций пока нет</td></tr>';
+}
+
+function render(){
+ const quote = state.quote;
+ const price = quote ? quote.price : 0;
+
+ $("lastPrice").textContent = price ? money(price) : "—";
+ $("quoteTime").textContent = quote ? formatDate(quote.time) : "—";
+
+ $("quoteAge").textContent = quote
+  ? Math.max(0,Math.floor((Date.now()-quote.receivedAt)/1000))+" сек"
+  : "—";
+
+ $("quoteSource").textContent = quote
+  ? "MOEX ISS · "+quote.board+" · поле "+quote.field
+  : "Ожидание подтверждённой котировки MOEX ISS";
+
+ $("barCount").textContent = bars.length;
+ $("barTime").textContent = bars.length
+  ? formatDate(bars[bars.length-1].begin) : "—";
+ $("board").textContent = quote ? quote.board : "—";
+ $("errors").textContent = state.errors;
+
+ const candle = lastCompletedCandle();
+ $("trend").textContent = candle
+  ? candle.green ? "ЗЕЛЁНАЯ" : "КРАСНАЯ"
+  : "—";
+ $("trend").className = candle
+  ? candle.green ? "green" : "red" : "";
+
+ $("signal").textContent = state.lastSignal || "WAIT";
+ $("signalBadge").textContent = state.lastSignal || "WAIT";
+ $("signalBadge").className = "badge "+
+  (state.lastSignal==="BUY"?"green":
+   state.lastSignal==="SELL"?"red":"amber");
+
+ $("signalTime").textContent =
+  state.lastSignalTime ? formatDate(state.lastSignalTime) : "—";
+
+ const position = state.position;
+ const floating = position && price
+  ? (price-position.price)*position.qty : 0;
+ const positionValue = position && price
+  ? price*position.qty : 0;
+ const equity = state.cash+positionValue;
+ const totalPL = state.realized+floating;
+
+ $("cash").textContent = money(state.cash);
+ $("positionValue").textContent = money(positionValue);
+ $("realized").textContent = money(state.realized);
+ $("floating").textContent = money(floating);
+ $("totalPL").textContent = money(totalPL);
+ $("equity").textContent = money(equity);
+
+ $("floating").className = floating>=0?"positive":"negative";
+ $("totalPL").className = totalPL>=0?"positive":"negative";
+
+ $("positionText").textContent = position
+  ? "Открыта позиция: "+position.qty+" шт. · цена покупки "+
+    money(position.price)+" · "+formatDate(position.time)
+  : "Открытой позиции нет.";
+
+ $("connection").textContent = quote
+  ? "MOEX ISS: ПОДКЛЮЧЕНО" : "MOEX ISS: НЕТ ЦЕН";
+ $("connection").className = "badge "+(quote?"green":"amber");
+
+ $("dataState").textContent = bars.length
+  ? "ИСТОРИЯ ПОЛУЧЕНА" : "НЕТ ДАННЫХ";
+
+ renderJournal();
+ drawChart();
+}
+  /* Исполнение виртуальных сделок */
+
+function executeTrade(side,reason="Ручная операция"){
+ const quote = state.quote;
+
+ if(!quote || !Number.isFinite(quote.price) || quote.price<=0){
+  throw new Error("Нет проверенной цены MOEX. Сделка отменена.");
+ }
+
+ if(Date.now()-quote.receivedAt>60000){
+  throw new Error("Котировка устарела. Дождись нового ответа MOEX.");
+ }
+
+ const price = quote.price;
+ const ticker = getTicker();
+
+ if(side==="BUY"){
+  if(state.position){
+   throw new Error("Покупка запрещена: позиция уже открыта.");
+  }
+
+  const qty = Math.floor(Number($("quantity").value));
+
+  if(!Number.isInteger(qty) || qty<1){
+   throw new Error("Укажи корректное количество акций.");
+  }
+
+  const cost = price*qty;
+
+  if(cost>state.cash){
+   throw new Error("Недостаточно свободных средств.");
+  }
+
+  state.cash-=cost;
+
+  state.position={
+   ticker,
+   price,
+   qty,
+   time:new Date().toISOString(),
+   interval:getInterval()
+  };
+
+  state.journal.push({
+   time:new Date().toISOString(),
+   side:"BUY",
+   ticker,
+   price,
+   qty,
+   pnl:null,
+   reason
+  });
+
+ }else{
+
+  if(!state.position){
+   throw new Error("Нет открытой позиции для продажи.");
+  }
+
+  if(state.position.ticker!==ticker){
+   throw new Error("Тикер не соответствует открытой позиции.");
+  }
+
+  const position=state.position;
+  const qty=position.qty;
+  const pnl=(price-position.price)*qty;
+
+  state.cash+=price*qty;
+  state.realized+=pnl;
+
+  state.closed.push({
+   ticker,
+   buyPrice:position.price,
+   sellPrice:price,
+   qty,
+   pnl,
+   time:new Date().toISOString()
+  });
+
+  state.journal.push({
+   time:new Date().toISOString(),
+   side:"SELL",
+   ticker,
+   price,
+   qty,
+   pnl,
+   reason
+  });
+
+  state.position=null;
+ }
+
+ saveState();
+ render();
+}
+
+/* Сигналы обрабатываются только один раз на закрытую свечу */
+
+function processSignals(){
+ const index=lastCompletedIndex();
+
+ if(index<1) return;
+
+ const current=ha[index];
+ const previous=ha[index-1];
+
+ const stamp=new Date(current.end).getTime();
+
+ if(!Number.isFinite(stamp)) return;
+
+ const processed=state.lastProcessed[activeAccountKey]||0;
+
+ // При первом запуске устанавливаем исходную точку.
+ // Старые исторические сигналы не должны создавать сделки.
+
+ if(processed===0){
+  state.lastProcessed[activeAccountKey]=stamp;
+  saveState();
+  return;
+ }
+
+ if(stamp<=processed) return;
+
+ // Сначала фиксируем свечу, чтобы повторный запрос
+ // не мог выполнить повторную сделку.
+
+ state.lastProcessed[activeAccountKey]=stamp;
+
+ if(current.green && !previous.green){
+
+  state.lastSignal="BUY";
+  state.lastSignalTime=current.end;
+
+  if(state.auto && !state.position){
+   try{
+    executeTrade("BUY","Закрытая зелёная HA-свеча");
+   }catch(error){
+    $("diagnostic").textContent=
+     "Сигнал BUY получен, но сделка не исполнена: "+error.message;
+   }
+  }
+
+ }else if(!current.green && previous.green){
+
+  state.lastSignal="SELL";
+  state.lastSignalTime=current.end;
+
+  if(state.auto && state.position){
+   try{
+    executeTrade("SELL","Закрытая красная HA-свеча");
+   }catch(error){
+    $("diagnostic").textContent=
+     "Сигнал SELL получен, но сделка не исполнена: "+error.message;
+   }
+  }
+
+ }else{
+  state.lastSignal="WAIT";
+ }
+
+ saveState();
+}
+
+/* Единый цикл обновления */
+
+async function refreshTerminal(){
+ if(loading) return;
+
+ loading=true;
+
+ try{
+  const raw=await loadRawCandles();
+
+  bars=aggregateCandles(raw,getInterval());
+  ha=buildHeikinAshi(bars);
+
+  const quote=await loadMarketQuote();
+
+  state.quote=quote;
+
+  processSignals();
+
+  $("diagnostic").textContent=
+   "Данные получены. Свечей: "+bars.length+
+   ". Источник: MOEX ISS. Последняя цена: "+money(quote.price);
+
+  render();
+
+ }catch(error){
+
+  state.errors++;
+
+  $("connection").textContent="ОШИБКА MOEX ISS";
+  $("connection").className="badge amber";
+
+  $("diagnostic").textContent=
+   "Ошибка получения данных: "+error.message+
+   ". Старые данные не используются для новой сделки.";
+
+  render();
+  saveState();
+
+ }finally{
+  loading=false;
+ }
+}
+
+/* Ручные операции */
+
+$("buy").addEventListener("click",()=>{
+ try{
+  executeTrade("BUY","Ручная покупка");
+ }catch(error){
+  alert(error.message);
+ }
+});
+
+$("sell").addEventListener("click",()=>{
+ try{
+  executeTrade("SELL","Ручная продажа");
+ }catch(error){
+  alert(error.message);
+ }
+});
+
+/* Автоматическая торговля */
+
+$("auto").addEventListener("click",()=>{
+ state.auto=!state.auto;
+
+ $("auto").textContent=
+  "АВТО: "+(state.auto?"ВКЛ":"ВЫКЛ");
+
+ saveState();
+});
+
+/* Экспорт журнала */
+
+$("export").addEventListener("click",()=>{
+ const columns=[
+  "time","side","ticker","price","qty","pnl","reason"
+ ];
+
+ const lines=[columns.join(";")];
+
+ for(const item of state.journal){
+  lines.push(columns.map(key=>{
+   const value=item[key]??"";
+   return '"'+String(value).replace(/"/g,'""')+'"';
+  }).join(";"));
+ }
+
+ const blob=new Blob(
+  ["\ufeff"+lines.join("\n")],
+  {type:"text/csv;charset=utf-8"}
+ );
+
+ const url=URL.createObjectURL(blob);
+ const link=document.createElement("a");
+
+ link.href=url;
+ link.download="SNIPER_AI_30_JOURNAL.csv";
+ link.click();
+
+ setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
+
+/* Смена инструмента и интервала */
+
+$("load").addEventListener("click",()=>{
+ const value=getTicker();
+
+ if(!/^[A-Z0-9._-]{1,16}$/.test(value)){
+  alert("Проверь обозначение тикера.");
+  return;
+ }
+
+ switchAccount();
+
+ bars=[];
+ ha=[];
+ state.quote=null;
+ state.lastSignal="WAIT";
+ state.lastSignalTime=null;
+
+ render();
+ refreshTerminal();
+});
+
+$("ticker").addEventListener("change",()=>{
+ $("ticker").value=getTicker();
+});
+
+$("interval").addEventListener("change",()=>{
+ switchAccount();
+
+ bars=[];
+ ha=[];
+ state.quote=null;
+ state.lastSignal="WAIT";
+ state.lastSignalTime=null;
+
+ render();
+ refreshTerminal();
+});
+
+/* Проверка сохранения */
+
+function initializeTerminal(){
+ restoreState();
+
+ activeAccountKey=accountKey();
+
+ const saved=state.accounts[activeAccountKey];
+
+ if(saved){
+  state.cash=saved.cash;
+  state.realized=saved.realized;
+  state.position=saved.position;
+  state.closed=saved.closed||[];
+  state.journal=saved.journal||[];
+  state.auto=!!saved.auto;
+  state.lastProcessed[activeAccountKey]=
+   saved.lastProcessed||0;
+ }
+
+ $("auto").textContent=
+  "АВТО: "+(state.auto?"ВКЛ":"ВЫКЛ");
+
+ render();
+
+ refreshTerminal();
+
+ timer=setInterval(()=>{
+  refreshTerminal();
+ },REFRESH_MS);
+}
+
+window.addEventListener("resize",drawChart);
+
+document.addEventListener("visibilitychange",()=>{
+ if(!document.hidden){
+  refreshTerminal();
+ }
+});
+
+initializeTerminal();
+
+</script>
+</body>
+</html>
