@@ -15,7 +15,7 @@ button{cursor:pointer;border:1px solid #24538d;background:linear-gradient(145deg
 header{display:flex;align-items:center;gap:9px;padding:6px}
 .logo{width:45px;height:45px;border:2px solid var(--cyan);border-radius:50%;display:grid;place-items:center;color:var(--cyan);font-size:27px}
 .brand{flex:1;min-width:0}.brand strong{display:block;font-size:16px}.brand small{font-size:9px;color:#f7d94b}
-.connection{border:1px solid var(--green);border-radius:20px;padding:6px 8px;font-size:10px;color:var(--green)}
+.connection{border:1px solid var(--green);border-radius:20px;padding:6px 8px;font-size:10px;color:var(--green);max-width:150px}
 .nav{display:grid;grid-template-columns:repeat(5,1fr);gap:3px;background:#09152b;border:1px solid #173b70;padding:4px;border-radius:15px}
 .nav button,.bottomnav button{padding:8px 2px;font-size:10px;border-color:transparent;background:transparent;color:var(--muted)}
 .nav button.active{background:linear-gradient(135deg,#075de0,#008cff);color:white}
@@ -63,6 +63,8 @@ th{color:#9eb9e3;background:#0c1b35}
 .settings{padding:12px;display:flex;flex-direction:column;gap:10px}
 .settings label{font-size:12px;color:var(--muted);display:flex;justify-content:space-between;align-items:center;gap:10px}
 .hint{font-size:11px;color:var(--muted);line-height:1.5;padding:0 12px 12px}
+.errorbox{display:none;padding:10px 12px;border:1px solid #ff3155;border-radius:12px;background:#32101b;color:#ffb4c2;font-size:11px;line-height:1.45;overflow-wrap:anywhere}
+.errorbox.show{display:block}
 .bottomnav{position:sticky;bottom:0;z-index:4;background:#061024ee;border-top:1px solid #1b3b68;padding:7px 10px calc(7px + env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(5,1fr);gap:3px;max-width:760px;margin:auto}
 .bottomnav button.active{color:var(--cyan);background:#0c2850}
 @media(max-width:390px){.price{font-size:20px}.ticker{font-size:17px}.summary{grid-template-columns:1fr 1fr}.summary .signalbox{grid-column:1/-1}.robots{grid-template-columns:1fr}.intervals{gap:2px}.interval{font-size:9px}.chart{height:235px}}
@@ -76,6 +78,7 @@ th{color:#9eb9e3;background:#0c1b35}
 <div class="connection" id="conn">● MOEX: ожидание</div>
 <button id="settingsBtn">⚙</button>
 </header>
+<div id="errorBox" class="errorbox"></div>
 <nav class="nav">
 <button class="active" data-view="home">⌂<br>Главная</button>
 <button data-view="chartview">▥<br>График</button>
@@ -146,7 +149,7 @@ th{color:#9eb9e3;background:#0c1b35}
 <button class="active" data-view="home">⌂ Главная</button><button data-view="chartview">▥ График</button><button data-view="robotsview">♟ Роботы</button><button data-view="tradeview">⇄ Торговля</button><button data-view="journalview">▤ Журнал</button>
 </nav>
 <script>
- "use strict";
+"use strict";
 const $=id=>document.getElementById(id);
 const INTS=[["1","1м"],["5","5м"],["10","10м"],["15","15м"],["30","30м"],["60","1ч"],["240","4ч"],["24","1д"]];
 const ROBOTS=[
@@ -264,8 +267,7 @@ function log(side,q,price,source,pnl){
  if(state.journal.length>500)state.journal.length=500;
 }
 
-/* Цену можно использовать для сделки только если котировка успешно проверена
-   и получена в течение последних 2 минут. */
+/* Котировку разрешаем использовать для сделки только после свежей проверки. */
 function validPrice(){
  return Number(state.price)>0&&Number(state.priceStamp)>0&&(Date.now()-state.priceStamp)<=120000;
 }
@@ -296,8 +298,7 @@ function sell(q,source="Ручная"){
  say(`${source}. Продажа ${q} акций. ${pnl>=0?"Прибыль":"Убыток"} ${fmt(Math.abs(pnl))} рублей.`);
  render();save();return true;
 }
-
-$("buyBtn").onclick=()=>buy($("qty").value);
+ $("buyBtn").onclick=()=>buy($("qty").value);
 $("sellBtn").onclick=()=>sell($("qty").value);
 $("buyBtn2").onclick=()=>buy($("qty2").value);
 $("sellBtn2").onclick=()=>sell($("qty2").value);
@@ -338,14 +339,14 @@ function syncTicker(){
 }
 function pnl(){
  let realized=state.closed.reduce((s,x)=>s+x.pnl,0);
- let floating=state.positions.reduce((s,p)=>s+((validPrice()?state.price:p.entry)-p.entry)*p.q,0);
+ let floating=state.positions.reduce((s,p)=>s+((validPrice()&&p.ticker===state.ticker?state.price:p.entry)-p.entry)*p.q,0);
  return realized+floating;
 }
 function renderPositions(){
  if(!state.positions.length){$("positions").innerHTML='<div class="empty">Открытых позиций нет</div>';return}
  $("positions").innerHTML='<div class="tablewrap"><table><thead><tr><th>Актив</th><th>Интервал</th><th>Кол-во</th><th>Вход</th><th>Цена</th><th>P/L</th></tr></thead><tbody>'+
  state.positions.map(p=>{
-  let price=validPrice()?state.price:p.entry,z=(price-p.entry)*p.q;
+  let price=validPrice()&&p.ticker===state.ticker?state.price:p.entry,z=(price-p.entry)*p.q;
   return `<tr><td>${p.ticker}</td><td>${INTS.find(x=>x[0]===p.interval)?.[1]||p.interval}</td><td>${p.q}</td><td>${fmt(p.entry)}</td><td>${fmt(price)}</td><td class="${z>=0?"positive":"negative"}">${fmt(z)} ₽</td></tr>`;
  }).join("")+"</tbody></table></div>";
 }
@@ -418,46 +419,78 @@ function draw(canvas){
  }
 }
 
-/* Внимательно обрабатываем ответ сервера.
-   XML/HTML вместо JSON теперь выводится как понятная ошибка, а не ломает приложение. */
+/* Запрос с диагностикой: ошибка выводится в интерфейс терминала. */
+function showError(msg){
+ const el=$("errorBox");
+ el.textContent="Ошибка MOEX ISS: "+String(msg||"неизвестная ошибка");
+ el.classList.add("show");
+}
+function clearError(){
+ $("errorBox").textContent="";
+ $("errorBox").classList.remove("show");
+}
 async function getJSON(url){
- let r=await fetch(url,{cache:"no-store",headers:{Accept:"application/json"}});
+ let r;
+ try{
+  r=await fetch(url,{cache:"no-store",headers:{Accept:"application/json"}});
+ }catch(e){
+  throw Error("Сетевая ошибка fetch: "+(e.message||e)+"; проверь интернет, браузер или доступ к iss.moex.com");
+ }
  let txt=await r.text();
- if(!r.ok)throw Error("HTTP "+r.status);
+ if(!r.ok)throw Error("HTTP "+r.status+"; "+txt.slice(0,160));
  let trimmed=txt.trim();
  if(trimmed.startsWith("<")){
   let msg=trimmed.replace(/<[^>]*>/g," ").replace(/\s+/g," ").slice(0,180);
-  throw Error("MOEX вернула XML/HTML: "+msg);
+  throw Error("Сервер вернул HTML/XML вместо JSON: "+msg);
  }
  try{return JSON.parse(txt)}
- catch(e){throw Error("Ответ MOEX не является JSON")}
+ catch(e){throw Error("Ответ сервера не является JSON: "+txt.slice(0,120))}
+}
+
+/* ВАЖНО: ISS data приходит в строках-массивах.
+   Читаем поля через columns, а не row.LAST. */
+function readTable(block){
+ if(!block||!Array.isArray(block.data))return [];
+ const cols=Array.isArray(block.columns)?block.columns:[];
+ return block.data.map(row=>{
+  const obj={};
+  cols.forEach((name,i)=>obj[name]=row[i]);
+  return obj;
+ });
 }
 function quotePrice(row){
  if(!row)return 0;
- for(let k of ["LAST","LCURRENTPRICE","MARKETPRICE","WAPRICE","PREVPRICE"]){
-  let v=Number(row[k]);if(Number.isFinite(v)&&v>0)return v;
+ for(let k of ["LAST","MARKETPRICE","WAPRICE","PREVPRICE"]){
+  let v=Number(row[k]);
+  if(Number.isFinite(v)&&v>0)return v;
  }
  return 0;
 }
 async function fetchQuote(symbol){
  const urls=[
-  `https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQBR/securities/${encodeURIComponent(symbol)}.json?iss.meta=off&iss.only=marketdata&marketdata.columns=SECID,LAST,CHANGE,LCURRENTPRICE,MARKETPRICE,WAPRICE,PREVPRICE`,
-  `https://iss.moex.com/iss/engines/stock/markets/shares/securities/${encodeURIComponent(symbol)}.json?iss.meta=off&iss.only=marketdata&marketdata.columns=SECID,LAST,CHANGE,LCURRENTPRICE,MARKETPRICE,WAPRICE,PREVPRICE`
+  `https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQBR/securities/${encodeURIComponent(symbol)}.json?iss.meta=off&iss.only=marketdata&marketdata.columns=SECID,LAST,MARKETPRICE,WAPRICE,PREVPRICE`,
+  `https://iss.moex.com/iss/engines/stock/markets/shares/securities/${encodeURIComponent(symbol)}.json?iss.meta=off&iss.only=marketdata&marketdata.columns=SECID,LAST,MARKETPRICE,WAPRICE,PREVPRICE`,
+  `https://iss.moex.com/iss/securities/${encodeURIComponent(symbol)}.json?iss.meta=off&iss.only=marketdata&marketdata.columns=SECID,LAST,MARKETPRICE,WAPRICE,PREVPRICE`
  ];
  let errors=[];
  for(const url of urls){
   try{
-   let j=await getJSON(url),rows=j.marketdata?.data||[];
-   let row=rows.find(x=>x[0]===symbol)||rows[0];
+   let j=await getJSON(url);
+   let rows=readTable(j.marketdata);
+   let row=rows.find(x=>String(x.SECID).toUpperCase()===symbol.toUpperCase())||rows[0];
    let p=quotePrice(row);
-   if(p>0)return {price:p,change:Number(row?.CHANGE||0)};
-   errors.push("в котировке нет цены");
+   if(p>0){
+    let prev=Number(row.PREVPRICE)||0;
+    let change=prev>0?((p-prev)/prev)*100:0;
+    return {price:p,change};
+   }
+   errors.push("в ответе нет положительной цены LAST/MARKETPRICE/WAPRICE");
   }catch(e){errors.push(e.message)}
  }
- throw Error(errors.join(" / "));
+ throw Error(errors.join(" | "));
 }
 
-/* История: запрашиваем по доске TQBR, с датой начала и пагинацией start. */
+/* История свечей. */
 function historyStart(interval){
  let days={
   "1":10,"5":35,"10":60,"15":75,"30":180,
@@ -488,43 +521,49 @@ async function fetchCandles(symbol,interval){
  let unique=new Map();
  all.forEach(c=>unique.set(String(c.begin),c));
  let candles=[...unique.values()].sort((a,b)=>new Date(a.begin)-new Date(b.begin));
- if(!candles.length)throw Error("MOEX не вернула свечи по "+symbol);
+ if(!candles.length)throw Error("MOEX не вернула свечи по "+symbol+"; возможно, интервал не поддерживается или торги закрыты");
  return candles;
 }
 function setConnection(ok,msg){
  $("conn").textContent=ok?"● MOEX: подключено":"● MOEX: нет связи";
  $("conn").style.color=ok?"var(--green)":"var(--red)";
- if(msg)$("conn").title=msg;
+ $("conn").title=msg||"";
+ if(!ok&&msg)showError(msg);
 }
 
+/* Обновление: ошибки котировки и свечей отдельно видны пользователю. */
 async function refresh(){
  if(refreshing)return;
  refreshing=true;
  const symbol=state.ticker,interval=state.interval;
+ let quoteOK=false;
  try{
-  /* Сначала котировка. В случае ошибки сбрасываем старую цену и stamp. */
   try{
    let q=await fetchQuote(symbol);
    if(symbol===state.ticker){
     state.price=q.price;state.change=q.change;state.priceStamp=Date.now();
     setConnection(true,"Котировка успешно получена");
+    quoteOK=true;
+    clearError();
    }
   }catch(e){
    state.price=0;state.priceStamp=0;setConnection(false,e.message);
    console.warn("MOEX quote:",e);
   }
-  /* Затем история. Старые свечи не сохраняются при неудачном ответе. */
   try{
    let candles=await fetchCandles(symbol,interval);
    if(symbol===state.ticker&&interval===state.interval){
     state.candles=candles;
     let last=candles[candles.length-1];
     $("lastDate").textContent=last?new Date(last.end).toLocaleString("ru-RU"):"свечей нет";
-    runAuto();
+    if(quoteOK)runAuto();
    }
   }catch(e){
-   state.candles=[];
-   $("lastDate").textContent="Ошибка загрузки";
+   if(symbol===state.ticker&&interval===state.interval){
+    state.candles=[];
+    $("lastDate").textContent="Ошибка загрузки свечей";
+    showError("История свечей: "+e.message);
+   }
    console.warn("MOEX candles:",e);
   }
   $("clock").textContent=new Date().toLocaleTimeString("ru-RU");
@@ -534,6 +573,7 @@ async function refresh(){
   state.price=0;state.priceStamp=0;
   state.candles=[];setConnection(false,e.message);
   $("lastDate").textContent="нет проверенных данных";
+  showError(e.message);
   render();save();
  }finally{
   refreshing=false;
@@ -546,11 +586,9 @@ function runAuto(){
  let key=state.ticker+"_"+state.interval+"_"+a.a.end;
  if(state.processed[key])return;
  let p=pos();
- /* Продажа позиции разрешена, даже если интервал снят с разрешённых. */
  if(a.signal==="SELL"&&p){
   state.processed[key]=true;sell(p.q,"Авто-робот");save();return;
  }
- /* Покупка разрешена только на отмеченном интервале. */
  if(a.signal==="BUY"&&!p&&state.allowed[state.interval]){
   state.processed[key]=true;
   let part=state.mode==="conservative"?0.1:state.mode==="aggressive"?0.5:0.25;
@@ -580,7 +618,6 @@ function init(){
  $("mode").value=state.mode||"normal";
  syncTicker();renderIntervals();
  renderRobots("robotsHome");renderRobots("robotsFull");renderChecks();
- /* Не показываем сохранённую цену как текущую до успешной проверки сервера. */
  state.price=0;state.priceStamp=0;
  render();
  refresh();
@@ -594,6 +631,7 @@ function init(){
 try{init()}catch(e){
  console.error("Ошибка запуска SNIPER BOT",e);
  $("conn").textContent="● Ошибка запуска";$("conn").style.color="var(--red)";
+ showError("Ошибка запуска терминала: "+e.message);
  alert("Ошибка запуска терминала: "+e.message);
 }
 </script>
