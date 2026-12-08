@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -360,7 +361,8 @@ $("qty2").onchange=()=>{
 };
 $("mode").onchange=()=>{state.mode=$("mode").value;save()};
 $("zoom").onchange=()=>{draw($("chart"));draw($("chart2"))};
- /* MOEX ISS: получение данных */
+
+/* MOEX ISS: получение данных */
 function showError(msg){
  $("errorBox").textContent="Ошибка MOEX ISS: "+String(msg||"неизвестная ошибка");
  $("errorBox").classList.add("show");
@@ -481,8 +483,6 @@ function aggregateCandles(source,minutes){
   Загружаем четыре базовых набора:
   1 минута, 10 минут, 1 час, 1 день.
   Из них создаём 5, 15, 30 минут и 4 часа.
-  Это позволяет не запрашивать у MOEX интервалы,
-  которые могут не возвращать свечи для конкретного инструмента.
 */
 async function fetchAllIntervals(symbol){
  const results=await Promise.allSettled([
@@ -702,8 +702,8 @@ function render(){
 }
 
 /*
-  Цена рисуется независимо от наличия свечей.
-  Диапазон графика автоматически включает реальную котировку.
+  График Heikin Ashi с реальной ценой и метками сделок.
+  Метки берутся из журнала исполненных виртуальных операций.
 */
 function draw(canvas){
  if(!canvas)return;
@@ -718,10 +718,26 @@ function draw(canvas){
  c.fillStyle="#061020";c.fillRect(0,0,w,h);
 
  const zoom=Number($("zoom")?.value)||1;
- const data=ha(candlesFor()).slice(-Math.max(20,Math.floor(65*zoom)));
- const price=currentPrice();
+ const symbol=state.ticker;
+ const interval=String(state.interval);
+ const data=ha(candlesFor(symbol,interval)).slice(-Math.max(20,Math.floor(65*zoom)));
+ const price=currentPrice(symbol);
+
+ const visibleStart=data.length?new Date(data[0].begin).getTime():0;
+ const visibleEnd=data.length?new Date(data[data.length-1].end).getTime():0;
+
+ /* Выбираем сделки только по текущему активу и интервалу */
+ const trades=state.journal.filter(t=>
+  t.ticker===symbol&&String(t.interval)===interval&&
+  (t.side==="BUY"||t.side==="SELL")&&Number(t.price)>0&&
+  new Date(t.time).getTime()>=visibleStart-86400000&&
+  new Date(t.time).getTime()<=visibleEnd+86400000
+ );
+
+ /* Цена сделки входит в масштаб, чтобы маркеры не выходили за экран */
  let values=[];
  data.forEach(v=>values.push(v.hl,v.hh));
+ trades.forEach(t=>values.push(Number(t.price)));
  if(price>0)values.push(price);
 
  let min,max;
@@ -763,6 +779,71 @@ function draw(canvas){
   c.fillText(price?"История свечей загружается…":"Ожидание данных MOEX ISS…",15,35);
  }
 
+ /* BUY/SELL: размещаем на ближайшей свече к времени исполнения */
+ trades.forEach(t=>{
+  if(!data.length)return;
+
+  const tm=new Date(t.time).getTime();
+  let idx=0,best=Infinity;
+
+  data.forEach((v,i)=>{
+   const bt=new Date(v.begin).getTime();
+   const et=new Date(v.end).getTime();
+   const dist=tm<bt?bt-tm:tm>et?tm-et:0;
+   if(dist<best){best=dist;idx=i}
+  });
+
+  const xx=x(idx);
+  const tradePrice=Number(t.price);
+  const yy=y(tradePrice);
+  const isBuy=t.side==="BUY";
+  const color=isBuy?"#00ed72":"#ff234d";
+
+  const label=isBuy?"BUY":"SELL";
+  const qtyLabel=String(t.q)+" шт.";
+  const priceLabel=fmt(tradePrice);
+  const pnlValue=Number(t.pnl||0);
+  const pnlLabel=isBuy?"Вход":(pnlValue>=0?"+" : "−")+fmt(Math.abs(pnlValue))+" ₽";
+
+  c.save();
+  c.font="bold 10px system-ui";
+
+  const labelW=Math.max(
+   c.measureText(label).width,
+   c.measureText(qtyLabel).width,
+   c.measureText(priceLabel).width,
+   c.measureText(pnlLabel).width
+  )+12;
+
+  const boxH=42;
+  const bx=Math.max(l,Math.min(w-r-labelW,xx-labelW/2));
+  let by=isBuy?yy-boxH-8:yy+8;
+  by=Math.max(t+1,Math.min(t+ch-boxH-1,by));
+
+  c.strokeStyle=color;
+  c.lineWidth=1.5;
+  c.beginPath();
+  c.moveTo(xx,yy);
+  c.lineTo(xx,by+(isBuy?boxH:0));
+  c.stroke();
+
+  c.fillStyle=color;
+  c.beginPath();
+  c.roundRect(bx,by,labelW,boxH,4);
+  c.fill();
+
+  c.fillStyle="#04101b";
+  c.font="bold 10px system-ui";
+  c.fillText(label,bx+6,by+11);
+  c.font="9px system-ui";
+  c.fillText(qtyLabel,bx+6,by+21);
+  c.fillText(priceLabel,bx+6,by+31);
+  c.fillText(pnlLabel,bx+6,by+40);
+
+  c.restore();
+ });
+
+ /* Полоса актуальной цены MOEX */
  if(price>0){
   const yy=Math.max(t+10,Math.min(t+ch-10,y(price)));
   c.setLineDash([5,4]);c.strokeStyle="#00f49a";c.lineWidth=1.3;
