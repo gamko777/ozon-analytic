@@ -29,8 +29,9 @@ header{display:flex;align-items:center;gap:9px;padding:6px}
 .interval{padding:8px 0;font-size:10px;border-radius:9px}
 .interval.active{background:#006ce8;border-color:#00baff}
 .chartwrap{padding:0 4px 4px;position:relative}
-.chart{display:block;width:100%;height:260px}
+.chart{display:block;width:100%;height:260px;touch-action:manipulation}
 .chartlabel{position:absolute;left:12px;top:8px;font-size:11px;color:#b6c9e7;pointer-events:none}
+.chart-tooltip{display:none;position:absolute;z-index:5;max-width:220px;min-width:145px;padding:9px 11px;border:1px solid #3474bb;border-radius:10px;background:#07152bf2;color:#f2f7ff;font-size:11px;line-height:1.6;white-space:pre-line;box-shadow:0 5px 20px #0008;pointer-events:none}
 .summary{display:grid;grid-template-columns:1fr 1fr 1fr;gap:7px}
 .metric{padding:11px 9px}.metric .cap{font-size:10px;color:var(--muted)}
 .metric .value{font-size:17px;font-weight:850;margin-top:5px;overflow-wrap:anywhere}
@@ -95,11 +96,11 @@ th{color:#9eb9e3;background:#0c1b35}
 <div><div class="price" id="price">— ₽</div><div id="change" class="positive">—</div></div>
 <div class="date"><div id="clock">—</div><div id="lastDate">ожидание данных</div></div>
 </section>
-<section class="card"><div class="intervals" id="intervals"></div><div class="chartwrap"><span class="chartlabel" id="chartlabel">OZON · Heikin Ashi</span><canvas id="chart" class="chart"></canvas></div></section>
+<section class="card"><div class="intervals" id="intervals"></div><div class="chartwrap"><span class="chartlabel" id="chartlabel">OZON · Heikin Ashi</span><canvas id="chart" class="chart"></canvas><div id="chartTooltip1" class="chart-tooltip"></div></div></section>
 <section class="summary">
 <div class="card signalbox"><div class="cap">ГЛАВНЫЙ СИГНАЛ</div><div class="signal" id="signal">WAIT</div><div class="sub" id="signalDetail">Ожидание свечи</div></div>
 <div class="card metric"><div class="cap">ВИРТУАЛЬНЫЙ БАЛАНС</div><div class="value" id="balance">1 000 000 ₽</div><div class="cap">Общий результат</div><div class="value positive" id="totalPnl">0 ₽</div></div>
-<div class="card metric"><div class="cap">РОБОТЫ ОНЛАЙН</div><div class="value" id="robotCount">5 / 8</div><div class="cap" id="posCount">Открытых позиций: 0</div></div>
+<div class="card metric"><div class="cap">РОБОТЫ ОНЛАЙН</div><div class="value" id="robotCount">6 / 8</div><div class="cap" id="posCount">Открытых позиций: 0</div></div>
 </section>
 <section class="card"><div class="sectionhead">🤖 Мои роботы <small>управление модулями</small></div><div class="robots" id="robotsHome"></div></section>
 <section class="actions"><button class="buy" id="buyBtn">↑ BUY<span class="actionsub">Покупка виртуально</span></button><button class="sell" id="sellBtn">↓ SELL<span class="actionsub">Продажа виртуально</span></button></section>
@@ -115,7 +116,7 @@ th{color:#9eb9e3;background:#0c1b35}
 
 <main id="chartview" class="view">
 <section class="card pricehead"><div><div class="ticker" id="chartTicker">OZON</div><div class="sub">Heikin Ashi</div></div><div><div class="price" id="chartPrice">— ₽</div><div class="sub">Реальная цена MOEX</div></div></section>
-<section class="card"><div class="intervals" id="intervals2"></div><div class="chartwrap"><canvas id="chart2" class="chart" style="height:350px"></canvas></div></section>
+<section class="card"><div class="intervals" id="intervals2"></div><div class="chartwrap"><canvas id="chart2" class="chart" style="height:350px"></canvas><div id="chartTooltip2" class="chart-tooltip"></div></div></section>
 <div class="card settings">
 <label>Инструмент MOEX <input type="text" id="tickerSelect" list="tickerList" value="OZON" autocomplete="off"></label>
 <label>Масштаб<select id="zoom"><option value="1">Обычный</option><option value=".7">Увеличить</option><option value="1.4">Уменьшить</option></select></label>
@@ -164,7 +165,7 @@ th{color:#9eb9e3;background:#0c1b35}
 const $=id=>document.getElementById(id);
 const INTS=[["1","1м"],["5","5м"],["10","10м"],["15","15м"],["30","30м"],["60","1ч"],["240","4ч"],["24","1д"]];
 const ROBOTS=[
-["signal","Сигнальный","▥",true],["auto","Авто-робот","ϟ",false],
+["signal","Сигнальный","▥",true],["auto","Авто-робот","ϟ",true],
 ["hybrid","Гибридный","✣",true],["scalper","Скальпер","⌖",false],
 ["trend","Трендовый","↗",true],["reversal","Разворотный","⇄",false],
 ["risk","Риск-менеджер","◆",true],["voice","Голосовой помощник","♫",true]
@@ -175,6 +176,7 @@ let state=JSON.parse(JSON.stringify(DEFAULTS));
 ROBOTS.forEach(r=>state.robots[r[0]]=r[3]);
 INTS.forEach(r=>state.allowed[r[0]]=true);
 let marketData={},refreshing=false,refreshAgain=false,quoteBusy=false,historyBusy=false;
+let chartHitMaps=new WeakMap();
 
 function save(){try{localStorage.setItem(STORE,JSON.stringify(state))}catch(e){console.warn("Не удалось сохранить",e)}}
 function load(){
@@ -299,8 +301,7 @@ $("qty").onchange=()=>{const q=Math.max(1,Math.floor(Number($("qty").value)||10)
 $("qty2").onchange=()=>{const q=Math.max(1,Math.floor(Number($("qty2").value)||10));$("qty2").value=$("qty").value=q;state.qty=q;save()};
 $("mode").onchange=()=>{state.mode=$("mode").value;save()};
 $("zoom").onchange=()=>{draw($("chart"));draw($("chart2"))};
-
-/* MOEX ISS */
+ /* MOEX ISS */
 function showError(msg){$("errorBox").textContent="Ошибка MOEX ISS: "+String(msg||"неизвестная ошибка");$("errorBox").classList.add("show")}
 function clearError(){$("errorBox").textContent="";$("errorBox").classList.remove("show")}
 async function getJSON(url){
@@ -346,13 +347,12 @@ async function fetchBaseCandles(symbol,interval,days){
  }
  const unique=new Map();all.forEach(c=>unique.set(String(c.begin),c));return [...unique.values()].sort((a,b)=>new Date(a.begin)-new Date(b.begin));
 }
- /* Формирование свечей из базового таймфрейма */
+/* Формирование свечей из базового таймфрейма */
 function aggregateCandles(source,minutes){
  if(!source.length)return [];
  const groups=new Map();
  source.forEach(c=>{
-  const ts=new Date(c.begin).getTime();
-  if(!Number.isFinite(ts))return;
+  const ts=new Date(c.begin).getTime();if(!Number.isFinite(ts))return;
   const bucket=Math.floor(ts/(minutes*60000))*(minutes*60000);
   let g=groups.get(bucket);
   if(!g)groups.set(bucket,{open:c.open,high:c.high,low:c.low,close:c.close,begin:new Date(bucket).toISOString(),end:c.end});
@@ -384,64 +384,39 @@ function setConnection(ok,msg){
  $("conn").style.color=ok?"var(--green)":"var(--red)";
  $("conn").title=msg||"";
 }
-
-/* Добавление текущей котировки в формирующуюся свечу.
-   Если минутные свечи MOEX давно не обновлялись, искусственную свечу не создаём. */
 function updateLiveCandles(symbol){
  const price=currentPrice(symbol);if(!price)return;
- const base=marketData[symbol+"_1"]||[];
- const lastBase=base[base.length-1];
- if(!lastBase)return;
- const baseEnd=new Date(lastBase.end).getTime();
- const now=Date.now();
+ const base=marketData[symbol+"_1"]||[],lastBase=base[base.length-1];if(!lastBase)return;
+ const baseEnd=new Date(lastBase.end).getTime(),now=Date.now();
  if(!Number.isFinite(baseEnd)||now-baseEnd>15*60000||baseEnd-now>60000)return;
-
  for(const item of INTS){
   const interval=String(item[0]),minutes=interval==="24"?1440:Number(interval);
   if(!Number.isFinite(minutes)||minutes<=0)continue;
-  const list=marketData[symbol+"_"+interval];
-  if(!list||!list.length)continue;
-
+  const list=marketData[symbol+"_"+interval];if(!list||!list.length)continue;
   let bucket;
   if(interval==="24"){
    const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Moscow",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date(now));
    const p={};parts.forEach(x=>p[x.type]=x.value);
    bucket=Date.parse(`${p.year}-${p.month}-${p.day}T00:00:00+03:00`);
-  }else{
-   bucket=Math.floor(now/(minutes*60000))*(minutes*60000);
-  }
-  const begin=new Date(bucket).toISOString();
-  const end=new Date(bucket+minutes*60000).toISOString();
+  }else bucket=Math.floor(now/(minutes*60000))*(minutes*60000);
+  const begin=new Date(bucket).toISOString(),end=new Date(bucket+minutes*60000).toISOString();
   const last=list[list.length-1],lastBegin=new Date(last.begin).getTime();
-
-  if(lastBegin===bucket){
-   last.high=Math.max(last.high,price);
-   last.low=Math.min(last.low,price);
-   last.close=price;
-   last.end=end;
-  }else if(lastBegin<bucket){
-   list.push({open:price,high:price,low:price,close:price,begin,end});
-  }else{
-   continue;
-  }
+  if(lastBegin===bucket){last.high=Math.max(last.high,price);last.low=Math.min(last.low,price);last.close=price;last.end=end}
+  else if(lastBegin<bucket)list.push({open:price,high:price,low:price,close:price,begin,end});
+  else continue;
   if(list.length>6000)list.splice(0,list.length-6000);
  }
 }
-
 /* Автоматическая торговля по каждому интервалу независимо */
 function runAutoAll(){
  if(!state.auto||!state.robots.auto||!validPrice(state.ticker))return;
  let executed=0;
  for(const item of INTS){
-  const interval=item[0],candles=candlesFor(state.ticker,interval);
-  if(candles.length<3)continue;
+  const interval=item[0],candles=candlesFor(state.ticker,interval);if(candles.length<3)continue;
   const a=analyze(state.ticker,interval);if(!a.a)continue;
-  const key=state.ticker+"_"+interval+"_"+String(a.a.begin);
-  if(state.processed[key])continue;
+  const key=state.ticker+"_"+interval+"_"+String(a.a.begin);if(state.processed[key])continue;
   const p=pos(state.ticker,interval);let done=false;
-
   if(a.signal==="SELL"&&p)done=sell(p.q,"Авто-робот",state.ticker,interval,true);
-
   if(a.signal==="BUY"&&!p&&state.allowed[interval]){
    const part=state.mode==="conservative"?0.10:state.mode==="aggressive"?0.50:0.25;
    const quantity=Math.min(Number(state.qty)||10,Math.floor(state.cash*part/currentPrice(state.ticker)));
@@ -452,55 +427,34 @@ function runAutoAll(){
  if(executed){save();render()}
  $("autoStatus").textContent=state.auto?"Активно: проверяются все 8 интервалов независимо.":"Автоторговля выключена.";
 }
-
 /* Обновление котировки отдельно — частота 1 секунда */
 async function refreshQuote(){
- if(quoteBusy)return;
- quoteBusy=true;
- const symbol=state.ticker;
+ if(quoteBusy)return;quoteBusy=true;const symbol=state.ticker;
  try{
-  const q=await fetchQuote(symbol);
-  if(symbol!==state.ticker)return;
-  state.quotes[symbol]=q;
-  updateLiveCandles(symbol);
+  const q=await fetchQuote(symbol);if(symbol!==state.ticker)return;
+  state.quotes[symbol]=q;updateLiveCandles(symbol);
   setConnection(true,"Последний ответ MOEX ISS: "+new Date(q.stamp).toLocaleTimeString("ru-RU"));
-  clearError();
-  runAutoAll();
-  render();
- }catch(e){
-  setConnection(false,e.message);
-  showError("Котировка: "+e.message);
- }finally{quoteBusy=false}
+  clearError();runAutoAll();render();
+ }catch(e){setConnection(false,e.message);showError("Котировка: "+e.message)}
+ finally{quoteBusy=false}
 }
-
 /* Исторические свечи обновляются отдельно */
 async function refreshHistory(){
- if(historyBusy)return;
- historyBusy=true;
- const symbol=state.ticker;
+ if(historyBusy)return;historyBusy=true;const symbol=state.ticker;
  try{
-  const result=await fetchAllIntervals(symbol);
-  if(symbol!==state.ticker)return;
+  const result=await fetchAllIntervals(symbol);if(symbol!==state.ticker)return;
   for(const x of INTS)marketData[symbol+"_"+x[0]]=result.candles[x[0]];
-  if(result.errors.length)showError("История свечей: "+result.errors.join("; "));
-  else clearError();
-  updateLiveCandles(symbol);
-  render();
- }catch(e){
-  showError("История свечей: "+e.message);
- }finally{historyBusy=false}
+  if(result.errors.length)showError("История свечей: "+result.errors.join("; "));else clearError();
+  updateLiveCandles(symbol);render();
+ }catch(e){showError("История свечей: "+e.message)}
+ finally{historyBusy=false}
 }
 async function refresh(){
  if(refreshing){refreshAgain=true;return}
  refreshing=true;refreshAgain=false;
- try{
-  await Promise.all([refreshQuote(),refreshHistory()]);
- }finally{
-  refreshing=false;
-  if(refreshAgain){refreshAgain=false;refresh()}
- }
+ try{await Promise.all([refreshQuote(),refreshHistory()])}
+ finally{refreshing=false;if(refreshAgain){refreshAgain=false;refresh()}}
 }
-
 /* Финансовый результат */
 function pnl(){
  const realized=state.closed.reduce((s,x)=>s+Number(x.pnl||0),0);
@@ -526,7 +480,6 @@ function renderJournal(){
  `<tr><td>${new Date(t.time).toLocaleString("ru-RU",{hour:"2-digit",minute:"2-digit",day:"2-digit",month:"2-digit"})}</td><td>${t.ticker}</td><td class="${t.side==="BUY"?"positive":"negative"}">${t.side}</td><td>${t.q}</td><td>${fmt(t.price)}</td><td>${t.source}</td><td class="${t.pnl>=0?"positive":"negative"}">${t.side==="SELL"?fmt(t.pnl)+" ₽":"—"}</td></tr>`
  ).join("")+"</tbody></table></div>";
 }
-
 /* Обновление интерфейса */
 function render(){
  const z=pnl(),wins=state.closed.filter(t=>t.pnl>0).length,losses=state.closed.filter(t=>t.pnl<0).length;
@@ -555,9 +508,38 @@ function render(){
  if($("chartview").classList.contains("active"))draw($("chart2"));
 }
 
-/* График: сделки берутся по тикеру, а не только по выбранному интервалу */
+/* Компактные маркеры BUY/SELL. Подробности — при касании маркера. */
+function attachChartClick(canvas,tooltipId){
+ if(!canvas||canvas.dataset.clickBound)return;
+ canvas.dataset.clickBound="1";
+ canvas.addEventListener("click",event=>{
+  const tip=$(tooltipId),hits=chartHitMaps.get(canvas)||[];
+  const rect=canvas.getBoundingClientRect();
+  const px=event.clientX-rect.left,py=event.clientY-rect.top;
+  let hit=null,best=Infinity;
+  hits.forEach(item=>{
+   const dx=px-item.x,dy=py-item.y,dist=Math.sqrt(dx*dx+dy*dy);
+   if(dist<=20&&dist<best){hit=item;best=dist}
+  });
+  if(!hit){tip.style.display="none";return}
+  const tr=hit.trade,label=tr.side==="BUY"?"ПОКУПКА":"ПРОДАЖА";
+  const intervalLabel=INTS.find(x=>String(x[0])===String(tr.interval))?.[1]||tr.interval;
+  const time=new Date(tr.time).toLocaleString("ru-RU",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"});
+  const pnlText=tr.side==="SELL"?((Number(tr.pnl)>=0?"+":"−")+fmt(Math.abs(Number(tr.pnl||0)))+" ₽"):"Открытие позиции";
+  tip.textContent=label+" · "+tr.ticker+"\nЦена: "+fmt(tr.price)+" ₽\nКоличество: "+tr.q+" шт.\nИнтервал: "+intervalLabel+"\nВремя: "+time+"\nРезультат: "+pnlText+"\nМодуль: "+(tr.source||"—");
+  tip.style.display="block";
+  const wrap=canvas.parentElement;
+  const maxLeft=Math.max(0,wrap.clientWidth-tip.offsetWidth-8);
+  const maxTop=Math.max(0,wrap.clientHeight-tip.offsetHeight-8);
+  tip.style.left=Math.max(4,Math.min(maxLeft,px+12))+"px";
+  tip.style.top=Math.max(4,Math.min(maxTop,py+12))+"px";
+ });
+}
 function draw(canvas){
  if(!canvas)return;
+ const tooltipId=canvas.id==="chart"?"chartTooltip1":"chartTooltip2";
+ attachChartClick(canvas,tooltipId);
+ const tip=$(tooltipId);if(tip)tip.style.display="none";
  const rect=canvas.getBoundingClientRect(),d=window.devicePixelRatio||1,w=Math.max(300,rect.width),h=rect.height||260;
  canvas.width=w*d;canvas.height=h*d;
  const c=canvas.getContext("2d");if(!c)return;
@@ -567,14 +549,13 @@ function draw(canvas){
  const price=currentPrice(symbol);
  const visibleStart=data.length?new Date(data[0].begin).getTime():0;
  const visibleEnd=data.length?new Date(data[data.length-1].end).getTime():0;
-
- /* Важное исправление: метки сделок не фильтруются по interval */
- const trades=state.journal.filter(t=>
-  t.ticker===symbol&&(t.side==="BUY"||t.side==="SELL")&&Number(t.price)>0&&
-  new Date(t.time).getTime()>=visibleStart-86400000&&
-  new Date(t.time).getTime()<=visibleEnd+86400000
+ /* Маркеры отображают совершённые сделки по текущему тикеру */
+ const trades=state.journal.filter(tr=>
+  tr.ticker===symbol&&(tr.side==="BUY"||tr.side==="SELL")&&Number(tr.price)>0&&
+  new Date(tr.time).getTime()>=visibleStart-86400000&&
+  new Date(tr.time).getTime()<=visibleEnd+86400000
  );
- let values=[];data.forEach(v=>values.push(v.hl,v.hh));trades.forEach(t=>values.push(Number(t.price)));if(price>0)values.push(price);
+ let values=[];data.forEach(v=>values.push(v.hl,v.hh));trades.forEach(tr=>values.push(Number(tr.price)));if(price>0)values.push(price);
  let min,max;
  if(values.length){min=Math.min(...values);max=Math.max(...values);if(max===min){max+=1;min-=1}const pad=(max-min)*.06;min-=pad;max+=pad}
  else if(price>0){min=price*.99;max=price*1.01}else{min=0;max=1}
@@ -594,28 +575,40 @@ function draw(canvas){
  }else{
   c.fillStyle="#9bb5d9";c.font="13px system-ui";c.fillText(price?"История свечей загружается…":"Ожидание данных MOEX ISS…",15,35);
  }
-
+ const hitMap=[];
  trades.forEach(tr=>{
   if(!data.length)return;
   const tm=new Date(tr.time).getTime();let idx=0,best=Infinity;
   data.forEach((v,i)=>{
    const bt=new Date(v.begin).getTime(),et=new Date(v.end).getTime();
-   const dist=tm<bt?bt-tm:tm>et?tm-et:0;if(dist<best){best=dist;idx=i}
+   const dist=tm<bt?bt-tm:tm>et?tm-et:0;
+   if(dist<best){best=dist;idx=i}
   });
-  const xx=x(idx),tradePrice=Number(tr.price),yy=y(tradePrice),isBuy=tr.side==="BUY",color=isBuy?"#00ed72":"#ff234d";
-  const label=isBuy?"BUY":"SELL",qtyLabel=String(tr.q)+" шт.",priceLabel=fmt(tradePrice);
-  const pnlValue=Number(tr.pnl||0),pnlLabel=isBuy?"Вход":(pnlValue>=0?"+":"−")+fmt(Math.abs(pnlValue))+" ₽";
-  c.save();c.font="bold 10px system-ui";
-  const labelW=Math.max(c.measureText(label).width,c.measureText(qtyLabel).width,c.measureText(priceLabel).width,c.measureText(pnlLabel).width)+12;
-  const boxH=42,bx=Math.max(l,Math.min(w-r-labelW,xx-labelW/2));
-  let by=isBuy?yy-boxH-8:yy+8;by=Math.max(t+1,Math.min(t+ch-boxH-1,by));
-  c.strokeStyle=color;c.lineWidth=1.5;c.beginPath();c.moveTo(xx,yy);c.lineTo(xx,by+(isBuy?boxH:0));c.stroke();
-  c.fillStyle=color;c.beginPath();c.roundRect(bx,by,labelW,boxH,4);c.fill();
-  c.fillStyle="#04101b";c.font="bold 10px system-ui";c.fillText(label,bx+6,by+11);
-  c.font="9px system-ui";c.fillText(qtyLabel,bx+6,by+21);c.fillText(priceLabel,bx+6,by+31);c.fillText(pnlLabel,bx+6,by+40);
+  const xx=x(idx),tradePrice=Number(tr.price),yy=y(tradePrice),isBuy=tr.side==="BUY";
+  const color=isBuy?"#00ed72":"#ff234d";
+  /* Компактная вертикальная стрелка и метка BUY/SELL */
+  c.save();
+  c.strokeStyle=color;c.fillStyle=color;c.lineWidth=1.5;
+  const arrowY=isBuy?yy-13:yy+13;
+  c.beginPath();c.moveTo(xx,yy);c.lineTo(xx,arrowY);c.stroke();
+  c.beginPath();
+  if(isBuy){
+   c.moveTo(xx,arrowY-4);c.lineTo(xx-4,arrowY+2);c.lineTo(xx+4,arrowY+2);
+  }else{
+   c.moveTo(xx,arrowY+4);c.lineTo(xx-4,arrowY-2);c.lineTo(xx+4,arrowY-2);
+  }
+  c.closePath();c.fill();
+  c.font="bold 9px system-ui";
+  const label=isBuy?"BUY":"SELL",labelW=c.measureText(label).width+6;
+  let labelX=Math.max(l,Math.min(w-r-labelW,xx-labelW/2));
+  let labelY=isBuy?arrowY-15:arrowY+5;
+  labelY=Math.max(t,Math.min(t+ch-10,labelY));
+  c.fillStyle=color;c.fillRect(labelX,labelY,labelW,10);
+  c.fillStyle="#03101a";c.fillText(label,labelX+3,labelY+8);
   c.restore();
+  hitMap.push({x:xx,y:yy,trade:tr});
  });
-
+ chartHitMaps.set(canvas,hitMap);
  if(price>0){
   const yy=Math.max(t+10,Math.min(t+ch-10,y(price)));
   c.setLineDash([5,4]);c.strokeStyle="#00f49a";c.lineWidth=1.3;c.beginPath();c.moveTo(l,yy);c.lineTo(w-r,yy);c.stroke();c.setLineDash([]);
@@ -638,19 +631,16 @@ function init(){
  $("startBalance").value=state.startBalance||1000000;
  syncTicker();renderIntervals();renderRobots("robotsHome");renderRobots("robotsFull");renderChecks();render();
  refresh();
-
  /* Цена: 1 секунда. История: 60 секунд. */
  setInterval(()=>{if(!document.hidden)refreshQuote()},1000);
  setInterval(()=>{if(!document.hidden)refreshHistory()},60000);
- setInterval(()=>{$("clock").textContent=new Date().toLocaleTimeString("ru-RU")},1000);
+ setInterval(()=>$("clock").textContent=new Date().toLocaleTimeString("ru-RU"),1000);
  window.addEventListener("resize",()=>{draw($("chart"));draw($("chart2"))});
  document.addEventListener("visibilitychange",()=>{if(!document.hidden){refreshQuote();refreshHistory()}});
  window.addEventListener("online",()=>{refreshQuote();refreshHistory()});
  window.addEventListener("offline",()=>setConnection(false,"Интернет отключён"));
 }
-try{init()}catch(e){
- console.error("Ошибка запуска SNIPER BOT",e);$("conn").textContent="● Ошибка запуска";$("conn").style.color="var(--red)";showError("Ошибка запуска терминала: "+e.message);
-}
+init();
 </script>
 </body>
 </html>
