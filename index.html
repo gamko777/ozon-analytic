@@ -48,13 +48,26 @@ header{display:flex;align-items:center;gap:9px;padding:6px}
 .sectionhead small{font-size:10px;color:var(--muted);font-weight:500}
 .robots{display:grid;grid-template-columns:1fr 1fr;gap:0 7px;padding:0 8px 8px}
 .robot{display:flex;align-items:center;gap:6px;padding:9px 2px;border-bottom:1px solid #173052;min-width:0}
-.glyph{width:22px;text-align:center;font-size:17px}
+.glyph{width:22px;text-align:center;font-size:17px;flex-shrink:0}
 .name{flex:1;font-size:11px;min-width:0}
 .status{font-size:9px;color:var(--muted)}
 .switch{width:42px;height:24px;flex-shrink:0;border-radius:20px;background:#253754;border:1px solid #45648e;padding:2px}
 .switch:after{content:"";display:block;width:18px;height:18px;border-radius:50%;background:#c5d8f5}
 .switch.on{background:#008bff;border-color:#00c8ff}
 .switch.on:after{margin-left:17px;background:white}
+.robot-readout{width:54px;flex-shrink:0;display:flex;flex-direction:column;align-items:center;gap:0}
+.robot-gauge{width:52px;height:27px;display:block;overflow:hidden}
+.robot-gauge svg{display:block;width:52px;height:29px;overflow:visible}
+.robot-gauge .track{fill:none;stroke:#263d60;stroke-width:6;stroke-linecap:round}
+.robot-gauge .fill{fill:none;stroke-width:6;stroke-linecap:round;transition:stroke-dasharray .25s ease}
+.robot-gauge .fill.buy{stroke:var(--green)}
+.robot-gauge .fill.sell{stroke:var(--red)}
+.robot-gauge .fill.wait{stroke:var(--yellow)}
+.robot-gauge .fill.info{stroke:var(--cyan)}
+.gauge-value{font-size:10px;font-weight:800;line-height:1.1;color:var(--text);font-variant-numeric:tabular-nums}
+.gauge-signal{font-size:8px;line-height:1.2;color:var(--muted);white-space:nowrap}
+.robot.off .robot-readout{opacity:.35}
+.robot.off .name{color:var(--muted)}
 .actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .buy,.sell{font-size:19px;font-weight:850;padding:14px 5px;color:white;border-radius:14px}
 .buy{background:linear-gradient(135deg,#00a842,#00e66c);border-color:#42ff9b}
@@ -218,7 +231,7 @@ th{color:#9eb9e3;background:#0c1b35}
 <section class="card">
 <div class="sectionhead">Совет роботов <small>независимые сигналы</small></div>
 <div id="robotsFull" class="robots"></div>
-<div class="hint">Центральный интеллект объединяет сигналы всех активных модулей и таймфреймов.</div>
+<div class="hint">Спидометр показывает силу расчётного сигнала конкретного модуля. Это не вероятность прибыли. Нажми и удерживай индикатор, чтобы увидеть факторы расчёта.</div>
 </section>
 <section class="card settings">
 <label>Порог силы сигнала <strong id="thresholdLabel">70%</strong></label>
@@ -367,9 +380,72 @@ function makeIntervals(id){
 }
 function renderIntervals(){makeIntervals("intervals");makeIntervals("intervals2")}
 
+/* Независимая оценка силы каждого робота. Процент — сила набранных факторов,
+   а не вероятность прибыльной сделки. */
+function robotMetrics(symbol=state.ticker){
+ const m=multiTimeframe(symbol),frames=m.items.filter(x=>x.ready);
+ const get=ids=>frames.filter(x=>ids.includes(x.interval));
+ const avg=arr=>arr.length?arr.reduce((s,x)=>s+x.score*x.weight,0)/arr.reduce((s,x)=>s+x.weight,0):0;
+ const pack=(signal,raw,reason)=>{
+  const strength=Math.max(0,Math.min(100,Math.round(Math.abs(raw)*100)));
+  return {signal,strength,reason};
+ };
+ const hybrid=avg(get(["5","15","30","60"]))/9;
+ const scalp=avg(get(["1","5","10"]))/9;
+ const trend=avg(get(["15","30","60","240","24"]))/9;
+ const rsiFrames=frames.filter(f=>Number.isFinite(f.r));
+ const low=rsiFrames.filter(f=>f.r<32&&f.bullish).length;
+ const high=rsiFrames.filter(f=>f.r>70&&f.bearish).length;
+ const danger=frames.filter(f=>f.r>78||f.r<22).length;
+ const data={};
+ data.signal=pack(m.score>.25?"BUY":m.score<-.25?"SELL":"WAIT",m.score,
+  "Общий взвешенный балл таймфреймов: "+fmt(m.score,2)+"; готово "+m.ready+"/8.");
+ data.auto=pack(m.signal,m.confidence/100,
+  "Авто-робот использует итог Core: "+m.reason+". Сила Core "+m.confidence+"%.");
+ data.hybrid=pack(hybrid>.28?"BUY":hybrid<-.28?"SELL":"WAIT",hybrid,
+  "Комбинация 5м, 15м, 30м и 1ч. Нормированный балл "+fmt(hybrid,2)+".");
+ data.scalper=pack(scalp>.35?"BUY":scalp<-.35?"SELL":"WAIT",scalp,
+  "Краткосрочный импульс 1м, 5м и 10м. Нормированный балл "+fmt(scalp,2)+".");
+ data.trend=pack(trend>.25?"BUY":trend<-.25?"SELL":"WAIT",trend,
+  "Тренд 15м, 30м, 1ч, 4ч и 1д. Нормированный балл "+fmt(trend,2)+".");
+ const reversalSignal=low>=2?"BUY":high>=2?"SELL":"WAIT";
+ const reversalRaw=Math.min(1,Math.max(low,high)/Math.max(2,Math.min(4,rsiFrames.length||2)));
+ data.reversal=pack(reversalSignal,reversalRaw,
+  "Разворотные подтверждения: перепроданность с бычьей свечой — "+low+"; перекупленность с медвежьей свечой — "+high+".");
+ const riskAllowed=danger<3&&m.signal!=="WAIT"&&m.confidence>=state.threshold;
+ const riskRaw=Math.min(1,(danger/Math.max(1,frames.length))*.75+(riskAllowed?.25:0));
+ data.risk=pack(riskAllowed?m.signal:"WAIT",riskRaw,
+  "Риск-фильтр: экстремальный RSI на "+danger+" из "+frames.length+" интервалов; порог Core "+state.threshold+"%; "+(riskAllowed?"допуск разрешён":"допуск не подтверждён")+".");
+ data.voice=pack("INFO",m.confidence/100,
+  "Информационный модуль: озвучивает итоговое решение Core и причины. Самостоятельный торговый сигнал не формирует.");
+ return data;
+}
+
 function renderRobots(id){
  const el=$(id);if(!el)return;
- el.innerHTML=ROBOTS.map(r=>`<div class="robot"><span class="glyph">${r[2]}</span><span class="name">${r[1]}</span><span class="status">${state.robots[r[0]]?"Активен":"Выкл."}</span><button class="switch ${state.robots[r[0]]?"on":""}" data-r="${r[0]}"></button></div>`).join("");
+ const metrics=robotMetrics();
+ el.innerHTML=ROBOTS.map(r=>{
+  const key=r[0],on=!!state.robots[key],m=metrics[key]||{signal:"WAIT",strength:0,reason:"Нет данных"};
+  const signal=on?m.signal:"OFF",strength=on?m.strength:0;
+  const colorClass=signal==="BUY"?"buy":signal==="SELL"?"sell":signal==="INFO"?"info":"wait";
+  const label=signal==="INFO"?"INFO":signal;
+  const title=(on?m.reason:"Модуль выключен")+" Сила: "+strength+"%.";
+  return `<div class="robot ${on?"":"off"}">
+   <span class="glyph">${r[2]}</span>
+   <span class="name">${r[1]}</span>
+   <span class="robot-readout" title="${title.replace(/"/g,"&quot;")}">
+    <span class="robot-gauge">
+     <svg viewBox="0 0 60 34" role="img" aria-label="${label}, сила ${strength}%">
+      <path class="track" pathLength="100" d="M5 30 A25 25 0 0 1 55 30"></path>
+      <path class="fill ${colorClass}" pathLength="100" stroke-dasharray="${strength} 100" d="M5 30 A25 25 0 0 1 55 30"></path>
+     </svg>
+    </span>
+    <span class="gauge-value">${strength}%</span>
+    <span class="gauge-signal">${label}</span>
+   </span>
+   <button class="switch ${on?"on":""}" data-r="${key}" aria-label="Переключить ${r[1]}"></button>
+  </div>`;
+ }).join("");
  el.querySelectorAll("[data-r]").forEach(b=>b.onclick=()=>{
   const key=b.dataset.r;state.robots[key]=!state.robots[key];
   renderRobots("robotsHome");renderRobots("robotsFull");render();save();
@@ -438,7 +514,7 @@ async function fetchBaseCandles(symbol,interval,days){
  const unique=new Map();all.forEach(c=>unique.set(String(c.begin),c));
  return [...unique.values()].sort((a,b)=>new Date(a.begin)-new Date(b.begin));
 }
-   /* Heikin Ashi и индикаторы */
+/* Heikin Ashi и индикаторы */
 function ha(source){
  if(!source||!source.length)return [];
  const out=[];let prevOpen,prevClose;
@@ -478,7 +554,6 @@ function frameAnalysis(symbol,interval){
  const candles=ha(src),closes=candles.map(c=>c.hc);
  const last=candles.at(-1),prev=candles.at(-2);
  const e9=ema(closes,9),e21=ema(closes,21),e50=ema(closes,50);
- const r=rsi(closes);
  const trendUp=e9.at(-1)>e21.at(-1)&&e21.at(-1)>e50.at(-1);
  const trendDown=e9.at(-1)<e21.at(-1)&&e21.at(-1)<e50.at(-1);
  const bullish=last.hc>last.ho&&prev.hc>prev.ho;
@@ -501,10 +576,10 @@ function frameAnalysis(symbol,interval){
  if(bearish)score-=1.5;
  if(momentum)score+=1;
  if(negative)score-=1;
- if(r>50&&r<72)score+=1;
- if(r<50&&r>28)score-=1;
- if(r>=72)score-=.5;
- if(r<=28)score+=.5;
+ if(rsi(closes)>50&&rsi(closes)<72)score+=1;
+ if(rsi(closes)<50&&rsi(closes)>28)score-=1;
+ if(rsi(closes)>=72)score-=.5;
+ if(rsi(closes)<=28)score+=.5;
  if(acceleration>.25)score+=1;
  if(acceleration<-.25)score-=1;
  if(volumeUp&&score>0)score+=.5;
@@ -514,7 +589,7 @@ function frameAnalysis(symbol,interval){
  if(score<=-3)signal="SELL";
  return {
   ready:true,signal,score,confidence:Math.min(100,Math.round(Math.abs(score)/9*100)),
-  trendUp,trendDown,bullish,bearish,momentum,negative,r,acceleration,
+  trendUp,trendDown,bullish,bearish,momentum,negative,r:rsi(closes),acceleration,
   volumeUp,last,reason:trendUp?"Восходящий тренд":trendDown?"Нисходящий тренд":"Смешанное движение"
  };
 }
@@ -565,7 +640,7 @@ function robotCouncil(symbol=state.ticker){
   signal:()=>m.score>.25?1:m.score<-.25?-1:0,
   auto:()=>m.signal==="BUY"?1:m.signal==="SELL"?-1:0,
   hybrid:()=>{const x=avg(get(["5","15","30","60"]));return x>.28?1:x<-.28?-1:0},
-    scalper:()=>{const x=avg(get(["1","5","10"]));return x>.35?1:x<-.35?-1:0},
+  scalper:()=>{const x=avg(get(["1","5","10"]));return x>.35?1:x<-.35?-1:0},
   trend:()=>{const x=avg(get(["15","30","60","240","24"]));return x>.25?1:x<-.25?-1:0},
   reversal:()=>{
    const x=frames.filter(f=>f.r!==undefined);
@@ -580,8 +655,7 @@ function robotCouncil(symbol=state.ticker){
    if(danger>=3)return 0;
    return m.signal==="BUY"&&m.confidence>=state.threshold?1:
           m.signal==="SELL"&&m.confidence>=state.threshold?-1:0;
-  },
-  voice:()=>{const x=avg(get(["15","30","60","240","24"]));return x>.35?1:x<-.35?-1:0}
+  }
  };
  Object.keys(strategies).forEach(key=>{
   if(!state.robots[key]){
@@ -593,7 +667,10 @@ function robotCouncil(symbol=state.ticker){
   else if(v<0){votes.SELL++;details[key]="SELL";}
   else{votes.WAIT++;details[key]="WAIT";}
  });
- const active=ROBOTS.filter(r=>state.robots[r[0]]).length;
+ details.voice=state.robots.voice?
+  "Информационный модуль: озвучивает решение Core, отдельный голос в голосовании не учитывается.":
+  "Модуль выключен";
+ const active=ROBOTS.filter(r=>r[0]!=="voice"&&state.robots[r[0]]).length;
  const buyRatio=active?votes.BUY/active:0;
  const sellRatio=active?votes.SELL/active:0;
  let signal="WAIT";
@@ -601,7 +678,7 @@ function robotCouncil(symbol=state.ticker){
  if(active>=4&&votes.SELL>=Math.ceil(active*.65)&&sellRatio>buyRatio&&m.signal==="SELL")signal="SELL";
  const confidence=active?Math.round(Math.max(buyRatio,sellRatio)*100):0;
  return {...m,votes,details,signal,
-  confidence:signal==="WAIT"?Math.min(confidence,m.confidence):Math.min(confidence,m.confidence),
+  confidence:Math.min(confidence,m.confidence),
   reason:signal==="BUY"?"Роботы и таймфреймы подтверждают покупку":
    signal==="SELL"?"Роботы и таймфреймы подтверждают продажу":
    m.ready<5?"Недостаточно исторических данных":
@@ -615,8 +692,7 @@ function marketRegime(symbol=state.ticker){
  if(m.score<-.25)return "Нисходящее движение";
  return "Боковое движение";
 }
-
-/* Виртуальная торговля без комиссии */
+ /* Виртуальная торговля без комиссии */
 function buy(quantity,source="Ручная покупка",symbol=state.ticker,interval=state.interval,auto=false){
  const price=currentPrice(symbol),q=Math.max(1,Math.floor(Number(quantity)||0));
  if(!price||!q){if(!auto)alert("Нет актуальной котировки или количества.");return false}
@@ -911,6 +987,8 @@ function render(){
  $("clock").textContent=new Date().toLocaleTimeString("ru-RU");
  const last=candlesFor(state.ticker,state.interval).at(-1);
  $("lastDate").textContent=last?"Свеча: "+new Date(last.end).toLocaleString("ru-RU"):"Ожидание свечей";
+ renderRobots("robotsHome");
+ renderRobots("robotsFull");
  renderCouncil();renderPositions();renderJournal();draw($("chart"));
  if($("chartview").classList.contains("active"))draw($("chart2"));
 }
