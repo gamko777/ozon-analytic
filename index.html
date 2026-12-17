@@ -108,6 +108,17 @@ th{color:#9eb9e3;background:#0c1b35}
 .robots{grid-template-columns:1fr}.intervals{gap:2px}.interval{font-size:9px}
 .chart{height:235px}.votegrid{grid-template-columns:repeat(2,1fr)}
 }
+
+/* Predictive Core */
+.predictive-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding:9px}
+.predictive-metric{background:#071225;border:1px solid #244978;border-radius:10px;padding:10px;min-width:0}
+.predictive-metric small{display:block;color:var(--muted);font-size:10px;line-height:1.35}
+.predictive-metric strong{display:block;font-size:19px;margin-top:5px;overflow-wrap:anywhere}
+.predictive-bar{height:8px;background:#1b3457;border-radius:9px;overflow:hidden;margin-top:7px}
+.predictive-bar span{display:block;height:100%;width:0;background:var(--green);transition:width .25s}
+.predictive-detail{padding:0 12px 12px;font-size:11px;line-height:1.55;color:#c9d9f2}
+.predictive-up{color:var(--green)}.predictive-down{color:var(--red)}.predictive-wait{color:var(--yellow)}
+
 </style>
 </head>
 <body>
@@ -160,6 +171,18 @@ th{color:#9eb9e3;background:#0c1b35}
 <div class="confidence"><div id="confidenceBar"></div></div>
 <div class="hintlist" id="councilReason">Роботы анализируют выбранный интервал независимо.</div>
 </section>
+
+<section class="card" id="predictiveCard">
+ <div class="sectionhead">🧠 SNIPER PREDICTIVE CORE <small id="predictiveState">Ожидание истории</small></div>
+ <div class="predictive-grid">
+  <div class="predictive-metric"><small>Историческая частота роста</small><strong id="predictUp" class="predictive-up">—</strong><div class="predictive-bar"><span id="predictUpBar"></span></div></div>
+  <div class="predictive-metric"><small>Историческая частота снижения</small><strong id="predictDown" class="predictive-down">—</strong><div class="predictive-bar"><span id="predictDownBar"></span></div></div>
+  <div class="predictive-metric"><small>Направленный сигнал</small><strong id="predictDirection" class="predictive-wait">WAIT</strong></div>
+  <div class="predictive-metric"><small>ATR · средний диапазон</small><strong id="predictAtr">—</strong></div>
+ </div>
+ <div class="predictive-detail" id="predictReason">Для расчёта ожидается загрузка закрытых свечей.</div>
+</section>
+
 <section class="card">
 <div class="sectionhead">🌐 Все таймфреймы <small>8 независимых решений</small></div>
 <div class="tfgrid" id="tfGrid"></div>
@@ -399,7 +422,7 @@ async function fetchQuote(symbol){
    if(price>0){const prev=Number(row.PREVPRICE)||0;return {price,change:prev>0?(price-prev)/prev*100:0,stamp:Date.now()}}
   }catch(e){errors.push(e.message)}
  }
- throw Error(errors.join(" | ")||"Нет котировки "+symbol);
+  throw Error(errors.join(" | ")||"Нет котировки "+symbol);
 }
 async function fetchBaseCandles(symbol,interval,days){
  const all=[],pageSize=500;let start=0;
@@ -519,7 +542,7 @@ function frameData(symbol,interval,source=null){
  const bear=last.hc<last.ho&&prev.hc<prev.ho;
  const momentum=last.hc>prev.hc,negative=last.hc<prev.hc;
  const ret=(cl[n-1]/cl[Math.max(0,n-6)]-1)*100;
-  const vol=src.slice(-10).map(x=>Number(x.volume)||0).filter(x=>x>0);
+ const vol=src.slice(-10).map(x=>Number(x.volume)||0).filter(x=>x>0);
  const avg=vol.length>1?vol.slice(0,-1).reduce((a,b)=>a+b,0)/(vol.length-1):0;
  const volumeUp=avg>0&&vol.at(-1)>avg*1.2;
  return {ready:true,src,c,last,prev,close:cl[n-1],e5:e5[n-1],e9:e9[n-1],e13:e13[n-1],e21:e21[n-1],e50:e50[n-1],r,rPrev,up,down,bull,bear,momentum,negative,ret,volumeUp,begin:last.begin,end:last.end};
@@ -821,7 +844,7 @@ function renderCouncil(){
    }).join("")+
    `<td class="${x.signal==="BUY"?"buycell":x.signal==="SELL"?"sellcell":"waitcell"}"><strong>${x.signal}</strong><br>${x.confidence}%</td></tr>`
   ).join("")+"</tbody></table>";
-}
+ }
 
 /* Финансовые расчёты. */
 function pnl(){
@@ -880,7 +903,7 @@ function render(){
  const last=candlesFor(state.ticker,state.interval).at(-1);
  $("lastDate").textContent=last?"Свеча: "+new Date(last.end).toLocaleString("ru-RU"):"Ожидание свечей";
  renderRobots("robotsHome");renderRobots("robotsFull");
- renderCouncil();renderPositions();renderJournal();renderAutoDiagnostics();
+ renderCouncil();renderPredictive();renderPositions();renderJournal();renderAutoDiagnostics();
  draw($("chart"));
  if($("chartview").classList.contains("active"))draw($("chart2"));
 }
@@ -1144,6 +1167,76 @@ $("resetBtn").onclick=()=>{
  }
 };
 
+
+/* ================= SNIPER PREDICTIVE CORE =================
+   Score = technical directional score, not probability.
+   Up/down percentages = smoothed historical frequencies of the
+   next closed candle among similar past scores. No future candle
+   is used when calculating each historical sample.
+=========================================================== */
+function predictiveScore(source){
+ if(!Array.isArray(source)||source.length<55)return null;
+ const c=source.slice(-220),cl=c.map(x=>Number(x.close)),n=cl.length;
+ if(cl.some(x=>!Number.isFinite(x))||!Number.isFinite(cl[n-1]))return null;
+ const last=c[n-1],prev=c[n-2];
+ const e9=ema(cl,9),e21=ema(cl,21),e50=ema(cl,50),rv=rsi(cl);
+ const macd12=ema(cl,12),macd26=ema(cl,26);
+ const macdLine=macd12.map((v,i)=>v-macd26[i]),signalLine=ema(macdLine,9);
+ const hist=macdLine[n-1]-signalLine[n-1],histPrev=macdLine[n-2]-signalLine[n-2];
+ let tr=0,count=0;
+ for(let i=Math.max(1,n-14);i<n;i++){
+  tr+=Math.max(Number(c[i].high)-Number(c[i].low),Math.abs(Number(c[i].high)-cl[i-1]),Math.abs(Number(c[i].low)-cl[i-1]));count++;
+ }
+ const atr=count?tr/count:0;
+ const vols=c.slice(-11,-1).map(x=>Number(x.volume)||0);
+ const avgVol=vols.length?vols.reduce((a,b)=>a+b,0)/vols.length:0;
+ const volumeConfirm=avgVol>0&&(Number(last.volume)||0)>avgVol*1.15;
+ const range=c.slice(-21,-1),hi=Math.max(...range.map(x=>Number(x.high))),lo=Math.min(...range.map(x=>Number(x.low)));
+ let score=0;const why=[];
+ if(e9[n-1]>e21[n-1]){score+=14;why.push("EMA 9 выше EMA 21")}else{score-=14;why.push("EMA 9 ниже EMA 21")}
+ if(e21[n-1]>e50[n-1]){score+=15;why.push("средний тренд вверх")}else{score-=15;why.push("средний тренд вниз")}
+ if(hist>0){score+=12;why.push("MACD положительный")}else{score-=12;why.push("MACD отрицательный")}
+ if(hist>histPrev)score+=7;else if(hist<histPrev)score-=7;
+ if(rv>52&&rv<70){score+=8;why.push("RSI поддерживает рост")}else if(rv<48&&rv>30){score-=8;why.push("RSI поддерживает снижение")}
+ if(rv>=75){score-=9;why.push("RSI в зоне перекупленности")}if(rv<=25){score+=9;why.push("RSI в зоне перепроданности")}
+ if(Number(last.close)>Number(prev.close))score+=7;else if(Number(last.close)<Number(prev.close))score-=7;
+ if(volumeConfirm){score+=Math.sign(score)*6;why.push("объём выше среднего")}
+ if(Number(last.close)>hi){score+=10;why.push("цена выше локального максимума")}
+ if(Number(last.close)<lo){score-=10;why.push("цена ниже локального минимума")}
+ return {score:Math.max(-100,Math.min(100,score)),atr,support:lo,resistance:hi,reason:why.join(" · ")};
+}
+function predictiveAnalysis(source){
+ const closed=closedCandles(source);
+ if(closed.length<70)return {ready:false,reason:"Нужно минимум 70 закрытых свечей. Сейчас: "+closed.length+"."};
+ const current=predictiveScore(closed);if(!current)return {ready:false,reason:"Данные свечей неполные или некорректные."};
+ const samples=[],start=Math.max(55,closed.length-181);
+ for(let i=start;i<closed.length;i++){
+  const past=predictiveScore(closed.slice(0,i));if(!past||Math.abs(past.score)<10)continue;
+  const before=Number(closed[i-1].close),after=Number(closed[i].close);if(!(before>0&&after>0))continue;
+  samples.push({score:past.score,up:after>before});
+ }
+ const sameSide=samples.filter(x=>Math.sign(x.score)===Math.sign(current.score));
+ const closeMatches=sameSide.filter(x=>Math.abs(Math.abs(x.score)-Math.abs(current.score))<=28);
+ const used=closeMatches.length>=8?closeMatches:sameSide,upCount=used.filter(x=>x.up).length;
+ const pUp=used.length>=8?Math.round((upCount+1)/(used.length+2)*100):null,pDown=pUp===null?null:100-pUp;
+ const direction=current.score>=18?"BUY":current.score<=-18?"SELL":"WAIT";
+ return {ready:true,direction,score:current.score,atr:current.atr,pUp,pDown,samples:used.length,support:current.support,resistance:current.resistance,
+ reason:current.reason+(used.length<8?" · недостаточно похожих исторических случаев":" · исторических аналогов: "+used.length)};
+}
+function renderPredictive(){
+ if(!$("predictiveCard"))return;
+ const p=predictiveAnalysis(candlesFor(state.ticker,state.interval));
+ if(!p.ready){$("predictiveState").textContent="Недостаточно данных";$("predictUp").textContent="—";$("predictDown").textContent="—";$("predictUpBar").style.width="0%";$("predictDownBar").style.width="0%";$("predictDirection").textContent="WAIT";$("predictDirection").className="predictive-wait";$("predictAtr").textContent="—";$("predictReason").textContent=p.reason;return;}
+ const tf=INTS.find(x=>String(x[0])===String(state.interval))?.[1]||state.interval;
+ $("predictiveState").textContent=tf+" · выборка "+p.samples;
+ $("predictUp").textContent=p.pUp===null?"нет выборки":p.pUp+"%";$("predictDown").textContent=p.pDown===null?"нет выборки":p.pDown+"%";
+ $("predictUpBar").style.width=(p.pUp===null?0:p.pUp)+"%";$("predictDownBar").style.width=(p.pDown===null?0:p.pDown)+"%";
+ $("predictDirection").textContent=p.direction+" · "+(p.score>0?"+":"")+p.score;
+ $("predictDirection").className=p.direction==="BUY"?"predictive-up":p.direction==="SELL"?"predictive-down":"predictive-wait";
+ $("predictAtr").textContent=fmt(p.atr,3)+" ₽";
+ $("predictReason").textContent=p.reason+" · Поддержка: "+fmt(p.support)+" ₽ · Сопротивление: "+fmt(p.resistance)+" ₽. Проценты — частоты прошлых аналогичных сигналов, а не гарантия будущего движения.";
+}
+
 /* Запуск. */
 function init(){
  load();
@@ -1160,7 +1253,7 @@ function init(){
  /* Котировка — раз в секунду; история — раз в минуту. */
  setInterval(()=>{if(!document.hidden)refreshQuote()},1000);
  setInterval(()=>{if(!document.hidden)refreshHistory()},60000);
- setInterval(()=>{$("clock").textContent=new Date().toLocaleTimeString("ru-RU")},1000);
+ setInterval(()=>$("clock").textContent=new Date().toLocaleTimeString("ru-RU"),1000);
  window.addEventListener("resize",()=>{draw($("chart"));draw($("chart2"))});
  document.addEventListener("visibilitychange",()=>{
   if(!document.hidden){refreshQuote();refreshHistory()}
