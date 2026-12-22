@@ -1,4 +1,4 @@
- 
+
 <!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -44,7 +44,7 @@ h2{font-size:14px;margin:0 0 11px}h3{font-size:12px;color:var(--cyan)}
 .view{display:none;gap:10px;flex-direction:column}.view.active{display:flex}
 .tf-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
 .tf,.robot{background:#08152a;border:1px solid #1d416e;border-radius:8px;padding:8px;text-align:center}
-.tf b{display:block}.tf span{font-size:11px}
+.tf b{display:block}.tf span{font-size:11px}.tf{width:100%;color:inherit;font:inherit;cursor:pointer}.tf.active{border-color:var(--cyan);box-shadow:0 0 0 1px var(--cyan) inset;color:var(--cyan)}
 .robot-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
 .robot{text-align:left;font-size:11px}
 table{width:100%;border-collapse:collapse;font-size:11px}
@@ -217,7 +217,7 @@ footer{text-align:center;color:#7187a8;font-size:10px;padding:10px}
 </div>
 <script>
 "use strict";
- 
+
 const $=id=>document.getElementById(id);
 const API="https://iss.moex.com/iss";
 const STORE="sniper_intelligence_core_51";
@@ -229,7 +229,7 @@ const DEFAULTS={startingCapital:1000000,cash:1000000,commission:.05,minStrength:
 let state={
  settings:{...DEFAULTS},ticker:"SBER",prices:{},frames:[],candles:[],
  signals:[],positions:[],trades:[],lastUpdate:null,scanner:[],
- autoTrade:false,dayStart:0,dayKey:""
+ autoTrade:false,selectedTf:6,dayStart:0,dayKey:""
 };
 let loading=false,refreshTimer=null,recognition=null,voiceListening=false,lastAutoAction=0;
 const fmt=(n,d=2)=>Number.isFinite(Number(n))?Number(n).toLocaleString("ru-RU",{minimumFractionDigits:d,maximumFractionDigits:d}):"—";
@@ -245,6 +245,7 @@ function load(){
   const x=JSON.parse(localStorage.getItem(STORE)||"null");
   if(x&&typeof x==="object"){
    state={...state,...x,settings:{...DEFAULTS,...(x.settings||{})}};
+   state.selectedTf=Number.isInteger(state.selectedTf)&&state.selectedTf>=0&&state.selectedTf<TF.length?state.selectedTf:6;
    if(!state.prices)state.prices={};
    if(!Array.isArray(state.positions))state.positions=[];
    if(!Array.isArray(state.trades))state.trades=[];
@@ -396,9 +397,8 @@ function analyzeAll(){
  const score=total?Math.round(Math.abs(vote)/total*100):0;
  const regime=marketRegime(c),threshold=Number(state.settings.minStrength)||65;
  let decision="WAIT";
- if(score>=threshold&&buy>=5&&regime.trend>=-.25)decision="BUY";
- if(score>=threshold&&sell>=5&&regime.trend<=.25)decision="SELL";
- if(regime.name==="Повышенная волатильность"&&score<85)decision="WAIT";
+ if
+  (regime.name==="Повышенная волатильность"&&score<85)decision="WAIT";
  state.analysis={decision,score,buy,sell,wait,regime,daily};
 }
 function currentPrice(ticker=state.ticker){return state.prices[ticker]?.price||null;}
@@ -530,7 +530,7 @@ async function refreshMarket(){
   analyzeAll();recordSignal();evaluateSignals();checkRiskExits();maybeAutoTrade();
   renderAll();setConnection("● MOEX ISS: ДАННЫЕ ПОЛУЧЕНЫ","var(--green)");
   $("updatedAt").textContent=new Date().toLocaleTimeString("ru-RU");
-  $("chartInfo").textContent="Дневных свечей: "+d1.length;
+  $("chartInfo").textContent=TF_LABEL[state.selectedTf]+" · свечей: "+(state.tfCandles?.[state.selectedTf]?.length||d1.length);
   save();
  }catch(e){
   setConnection("● ОШИБКА MOEX ISS","var(--red)");
@@ -563,7 +563,7 @@ function renderAll(){
   const results=state.frames[i]||[];
   const b=results.filter(x=>x.signal==="BUY").length,s=results.filter(x=>x.signal==="SELL").length;
   const sig=b>=5?"BUY":s>=5?"SELL":"WAIT";
-  return `<div class="tf"><b>${t}</b><span class="${sig==="BUY"?"green":sig==="SELL"?"red":"yellow"}">${sig}</span><br><span>${Math.round(Math.max(b,s)/8*100)}%</span></div>`;
+  return `<button type="button" class="tf ${state.selectedTf===i?"active":""}" data-tf="${i}" aria-pressed="${state.selectedTf===i}"><b>${t}</b><span class="${sig==="BUY"?"green":sig==="SELL"?"red":"yellow"}">${sig}</span><br><span>${Math.round(Math.max(b,s)/8*100)}%</span></button>`;
  }).join("");
  $("robotSummary").innerHTML=a.daily.map((v,i)=>`<tr><td>${ROBOTS[i]}</td><td class="${v.signal==="BUY"?"green":v.signal==="SELL"?"red":"yellow"}">${v.signal}</td><td>${v.strength}%</td><td>${esc(v.reason)}</td></tr>`).join("");
  renderPortfolio();drawChart();
@@ -587,7 +587,7 @@ function renderPortfolio(){
  }).join("")||"<tr><td colspan='7'>Открытых позиций нет</td></tr>";
 }
 function drawChart(){
- const canvas=$("chart"),ctx=canvas.getContext("2d"),c=state.candles.slice(-70);
+ const canvas=$("chart"),ctx=canvas.getContext("2d"),source=state.tfCandles?.[state.selectedTf]||state.candles,c=source.slice(-70);
  const w=canvas.clientWidth,h=canvas.clientHeight,dpr=window.devicePixelRatio||1;
  canvas.width=w*dpr;canvas.height=h*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
  if(c.length<2)return;
@@ -741,6 +741,16 @@ function startVoice(){
 }
 function stopVoice(){if(recognition){try{recognition.stop();}catch(e){}}voiceListening=false;$("voiceStatus").textContent="ОСТАНОВЛЕН";}
 function bindEvents(){
+ $("timeframeGrid").addEventListener("click",e=>{
+  const button=e.target.closest("button[data-tf]");
+  if(!button)return;
+  const index=Number(button.dataset.tf);
+  if(!Number.isInteger(index)||index<0||index>=TF.length)return;
+  state.selectedTf=index;
+  save();
+  renderAll();
+  $("chartInfo").textContent=TF_LABEL[index]+" · свечей: "+(state.tfCandles?.[index]?.length||0);
+ });
  document.querySelectorAll("nav button").forEach(b=>b.addEventListener("click",()=>showView(b.dataset.view)));
  $("ticker").addEventListener("change",()=>{state.ticker=$("ticker").value;refreshMarket();});
  $("buyButton").addEventListener("click",()=>openVirtual("BUY"));
