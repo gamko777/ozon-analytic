@@ -1,382 +1,1849 @@
+import os
+import json
+import time
+import math
+import sqlite3
+import logging
+import asyncio
+from datetime import datetime, date
+from contextlib import contextmanager
+from typing import Optional, List
 
-<!DOCTYPE html>
-<html lang="ru">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#101827">
-<title>MOEX AI TRADER</title>
+import httpx
+import numpy as np
+import pandas as pd
 
-<style>
-* { box-sizing:border-box; }
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 
-body {
-  margin:0;
-  padding:16px;
-  background:#0b1220;
-  color:#edf3fb;
-  font-family:Arial,sans-serif;
+
+# ============================================================
+# CONFIGURATION
+# ============================================================
+
+APP_NAME = "MOEX AI TRADER"
+DATA_DIR = os.getenv("DATA_DIR", ".")
+os.makedirs(DATA_DIR, exist_ok=True)
+
+DB_PATH = os.path.join(DATA_DIR, "moex_trader.db")
+
+MOEX_BASE_URL = "https://iss.moex.com/iss"
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(APP_NAME)
+
+
+DEFAULT_SETTINGS = {
+    "initial_capital": 100000.0,
+    "risk_per_trade": 0.5,
+    "max_open_risk": 2.0,
+    "daily_loss_limit": 1.5,
+    "max_drawdown": 5.0,
+    "max_position_percent": 20.0,
+    "commission": 0.05,
+    "stop_atr_multiplier": 2.0,
+    "take_profit_ratio": 2.0,
+    "auto_trade": False,
+    "watchlist": [
+        "SBER",
+        "GAZP",
+        "LKOH",
+        "YNDX",
+        "ROSN",
+        "TATN",
+        "NVTK",
+        "GMKN",
+        "VTBR",
+        "AFLT"
+    ]
 }
 
-header {
-  font-size:23px;
-  font-weight:bold;
-  margin-bottom:20px;
-}
 
-header span { color:#65a5ff; }
+# ============================================================
+# FASTAPI
+# ============================================================
 
-.card {
-  background:#172438;
-  border:1px solid #293a52;
-  border-radius:14px;
-  padding:16px;
-  margin-bottom:14px;
-}
+app = FastAPI(
+    title=APP_NAME,
+    version="1.0.0"
+)
 
-h2 {
-  font-size:16px;
-  margin-top:0;
-}
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"]
+)
 
-.muted { color:#91a2ba; font-size:12px; }
 
-.balance {
-  font-size:29px;
-  font-weight:bold;
-  margin:8px 0;
-}
+# ============================================================
+# DATABASE
+# ============================================================
 
-.green { color:#32c48d; }
-.red { color:#f07878; }
+@contextmanager
+def get_db():
+    connection = sqlite3.connect(DB_PATH)
+    connection.row_factory = sqlite3.Row
 
-button, select, input {
-  width:100%;
-  padding:13px;
-  margin-top:9px;
-  border-radius:9px;
-  border:1px solid #354a66;
-  font-size:15px;
-}
+    try:
+        yield connection
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
 
-button {
-  background:#3267aa;
-  color:white;
-  font-weight:bold;
-  border:0;
-}
 
-button.sell { background:#853f4a; }
-button.secondary { background:#35465f; }
+def init_db():
+    with get_db() as db:
 
-select, input {
-  background:#101c2e;
-  color:white;
-}
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS account (
+                id INTEGER PRIMARY KEY,
+                balance REAL NOT NULL,
+                initial_capital REAL NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
 
-.stock {
-  display:flex;
-  justify-content:space-between;
-  padding:12px 0;
-  border-bottom:1px solid #293a52;
-}
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS positions (
+                ticker TEXT PRIMARY KEY,
+                quantity INTEGER NOT NULL,
+                average_price REAL NOT NULL,
+                stop_loss REAL DEFAULT 0,
+                take_profit REAL DEFAULT 0,
+                opened_at TEXT NOT NULL
+            )
+        """)
 
-.stock:last-child { border:0; }
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS trades (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ticker TEXT NOT NULL,
+                side TEXT NOT NULL,
+                quantity INTEGER NOT NULL,
+                price REAL NOT NULL,
+                commission REAL NOT NULL,
+                pnl REAL DEFAULT 0,
+                created_at TEXT NOT NULL
+            )
+        """)
 
-.status {
-  display:inline-block;
-  padding:6px 10px;
-  border-radius:20px;
-  background:#253a32;
-  color:#48d69b;
-  font-size:12px;
-}
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+        """)
 
-.signal {
-  background:#20372f;
-  border-radius:9px;
-  padding:12px;
-  margin-top:10px;
-}
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS alerts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ticker TEXT,
+                message TEXT NOT NULL,
+                level TEXT DEFAULT 'info',
+                created_at TEXT NOT NULL
+            )
+        """)
 
-.warning {
-  background:#392e1e;
-  padding:12px;
-  border-radius:9px;
-  font-size:12px;
-  color:#f4d18c;
-  margin-bottom:15px;
-}
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS equity (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                value REAL NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
 
-</style>
-</head>
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS engine (
+                id INTEGER PRIMARY KEY,
+                running INTEGER DEFAULT 0,
+                last_tick TEXT
+            )
+        """)
 
-<body>
+        account = db.execute(
+            "SELECT id FROM account WHERE id=1"
+        ).fetchone()
 
-<header>MOEX <span>AI TRADER</span></header>
+        if not account:
+            db.execute("""
+                INSERT INTO account
+                (id, balance, initial_capital, created_at)
+                VALUES (1, ?, ?, ?)
+            """, (
+                DEFAULT_SETTINGS["initial_capital"],
+                DEFAULT_SETTINGS["initial_capital"],
+                datetime.utcnow().isoformat()
+            ))
 
-<div class="warning">
-  ДЕМО-РЕЖИМ. Котировки условные.
-  Подключения к бирже и брокеру пока нет.
-  Реальные сделки не совершаются.
-</div>
+        for key, value in DEFAULT_SETTINGS.items():
+            db.execute("""
+                INSERT OR IGNORE INTO settings (key, value)
+                VALUES (?, ?)
+            """, (
+                key,
+                json.dumps(value)
+            ))
 
-<div class="card">
-  <h2>Панель управления</h2>
-  <div class="muted">Виртуальный капитал</div>
-  <div class="balance" id="balance">100 000 ₽</div>
-  <div class="muted">Результат торговли</div>
-  <div class="balance green" id="profit">0 ₽</div>
-  <span class="status" id="status">PAPER TRADING</span>
-</div>
+        db.execute("""
+            INSERT OR IGNORE INTO engine (id, running)
+            VALUES (1, 0)
+        """)
 
-<div class="card">
-  <h2>Режим торговли</h2>
-  <select id="mode">
-    <option value="manual">Ручной режим</option>
-    <option value="auto">Автоматический режим (демо)</option>
-  </select>
-  <p class="muted" id="modeInfo">
-    Каждую виртуальную сделку подтверждаешь самостоятельно.
-  </p>
-</div>
+        equity_count = db.execute(
+            "SELECT COUNT(*) AS count FROM equity"
+        ).fetchone()["count"]
 
-<div class="card">
-  <h2>Акции Московской биржи</h2>
+        if equity_count == 0:
+            db.execute("""
+                INSERT INTO equity (value, created_at)
+                VALUES (?, ?)
+            """, (
+                DEFAULT_SETTINGS["initial_capital"],
+                datetime.utcnow().isoformat()
+            ))
 
-  <div class="stock">
-    <b>SBER</b>
-    <span>287,40 ₽</span>
-  </div>
 
-  <div class="stock">
-    <b>LKOH</b>
-    <span>6 842 ₽</span>
-  </div>
+init_db()
 
-  <div class="stock">
-    <b>GAZP</b>
-    <span>132,65 ₽</span>
-  </div>
 
-  <div class="stock">
-    <b>YDEX</b>
-    <span>4 218 ₽</span>
-  </div>
+# ============================================================
+# DATABASE HELPERS
+# ============================================================
 
-  <div class="stock">
-    <b>T</b>
-    <span>3 286 ₽</span>
-  </div>
-</div>
+def get_settings():
+    with get_db() as db:
+        rows = db.execute(
+            "SELECT key, value FROM settings"
+        ).fetchall()
 
-<div class="card">
-  <h2>AI Trading Signals</h2>
+    result = {}
 
-  <div class="signal">
-    <b>SBER — НАБЛЮДАТЬ</b>
-    <p class="muted">Демонстрационная оценка: 72/100</p>
-  </div>
+    for row in rows:
+        try:
+            result[row["key"]] = json.loads(row["value"])
+        except Exception:
+            result[row["key"]] = row["value"]
 
-  <div class="signal">
-    <b>LKOH — НЕТ ВХОДА</b>
-    <p class="muted">Демонстрационная оценка: 48/100</p>
-  </div>
+    return result
 
-  <p class="muted">
-    Сигналы статические, настоящая AI-модель
-    ещё не подключена.
-  </p>
-</div>
 
-<div class="card">
-  <h2>Тестовая торговля</h2>
+def save_setting(key, value):
+    with get_db() as db:
+        db.execute("""
+            INSERT OR REPLACE INTO settings (key, value)
+            VALUES (?, ?)
+        """, (
+            key,
+            json.dumps(value)
+        ))
 
-  <select id="ticker">
-    <option value="SBER">SBER</option>
-    <option value="LKOH">LKOH</option>
-    <option value="GAZP">GAZP</option>
-    <option value="YDEX">YDEX</option>
-    <option value="T">T</option>
-  </select>
 
-  <input id="quantity" type="number"
-    value="10" min="1" placeholder="Количество акций">
+def add_alert(message, ticker=None, level="info"):
+    with get_db() as db:
+        db.execute("""
+            INSERT INTO alerts
+            (ticker, message, level, created_at)
+            VALUES (?, ?, ?, ?)
+        """, (
+            ticker,
+            message,
+            level,
+            datetime.utcnow().isoformat()
+        ))
 
-  <button onclick="buy()">КУПИТЬ (ДЕМО)</button>
-  <button class="sell" onclick="sell()">ПРОДАТЬ (ДЕМО)</button>
 
-  <p class="muted" id="message">
-    Ожидание операции.
-  </p>
-</div>
+def get_account():
+    with get_db() as db:
+        row = db.execute(
+            "SELECT * FROM account WHERE id=1"
+        ).fetchone()
 
-<div class="card">
-  <h2>Открытые позиции</h2>
-  <div id="positions" class="muted">
-    Нет открытых позиций.
-  </div>
-</div>
+    return dict(row)
 
-<div class="card">
-  <h2>Защита капитала</h2>
-  <p>Риск на сделку: 0,5%</p>
-  <p>Дневной лимит: 1,5%</p>
-  <p>Максимальная просадка: 5%</p>
 
-  <button class="sell" onclick="stopTrading()">
-    ЭКСТРЕННАЯ ОСТАНОВКА
-  </button>
-</div>
+def get_positions():
+    with get_db() as db:
+        rows = db.execute(
+            "SELECT * FROM positions"
+        ).fetchall()
 
-<script>
+    return [dict(row) for row in rows]
 
-const prices = {
-  SBER: 287.40,
-  LKOH: 6842,
-  GAZP: 132.65,
-  YDEX: 4218,
-  T: 3286
-};
 
-let cash = 100000;
-let profit = 0;
-let positions = {};
-let stopped = false;
+# ============================================================
+# MOEX ISS API
+# ============================================================
 
-function money(value) {
-  return value.toLocaleString("ru-RU", {
-    maximumFractionDigits: 2
-  }) + " ₽";
-}
+async def moex_get(path, params=None):
+    url = f"{MOEX_BASE_URL}/{path}.json"
 
-function buy() {
-  trade("buy");
-}
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.get(
+                url,
+                params=params or {}
+            )
 
-function sell() {
-  trade("sell");
-}
+            response.raise_for_status()
+            return response.json()
 
-function trade(action) {
+    except httpx.HTTPError as error:
+        logger.error("MOEX API error: %s", error)
+        raise HTTPException(
+            status_code=502,
+            detail="Ошибка получения данных Московской биржи"
+        )
 
-  if (stopped) {
-    alert("Торговля остановлена");
-    return;
-  }
 
-  const ticker = document.getElementById("ticker").value;
-  const quantity = Math.floor(
-    Number(document.getElementById("quantity").value)
-  );
+def moex_table(data, block):
+    try:
+        table = data["securities"][block]
+        columns = table["columns"]
+        rows = table["data"]
 
-  if (!Number.isFinite(quantity) || quantity < 1) {
-    alert("Укажите правильное количество");
-    return;
-  }
+        return [
+            dict(zip(columns, row))
+            for row in rows
+        ]
 
-  const price = prices[ticker];
+    except (KeyError, TypeError):
+        return []
 
-  if (action === "buy") {
 
-    const cost = price * quantity;
+async def fetch_quote(ticker):
+    data = await moex_get(
+        f"engines/stock/markets/shares/securities/{ticker}",
+        {
+            "iss.meta": "off",
+            "iss.only": "marketdata,securities"
+        }
+    )
 
-    if (cost > cash) {
-      alert("Недостаточно средств");
-      return;
+    market = moex_table(data, "marketdata")
+    securities = moex_table(data, "securities")
+
+    if not market:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Нет данных по тикеру {ticker}"
+        )
+
+    quote = market[0]
+    security = securities[0] if securities else {}
+
+    return {
+        "ticker": ticker,
+        "name": security.get("SHORTNAME", ticker),
+        "price": quote.get("LAST"),
+        "change": quote.get("LASTTOPREVPRICE"),
+        "bid": quote.get("BID"),
+        "ask": quote.get("OFFER"),
+        "volume": quote.get("VOLTODAY"),
+        "high": quote.get("HIGH"),
+        "low": quote.get("LOW"),
+        "open": quote.get("OPEN"),
+        "time": quote.get("SYSTIME")
     }
 
-    if (!positions[ticker]) {
-      positions[ticker] = {
-        quantity: 0,
-        cost: 0
-      };
+
+async def fetch_market_quotes(tickers):
+    if not tickers:
+        return []
+
+    data = await moex_get(
+        "engines/stock/markets/shares/securities",
+        {
+            "securities": ",".join(tickers),
+            "iss.only": "marketdata,securities",
+            "iss.meta": "off"
+        }
+    )
+
+    market = moex_table(data, "marketdata")
+    securities = moex_table(data, "securities")
+
+    security_map = {
+        item.get("SECID"): item
+        for item in securities
     }
 
-    positions[ticker].quantity += quantity;
-    positions[ticker].cost += cost;
+    result = []
 
-    cash -= cost;
+    for item in market:
+        ticker = item.get("SECID")
+        security = security_map.get(ticker, {})
 
-    document.getElementById("message").textContent =
-      "Виртуальная покупка " + ticker;
+        result.append({
+            "ticker": ticker,
+            "name": security.get("SHORTNAME", ticker),
+            "price": item.get("LAST"),
+            "change": item.get("LASTTOPREVPRICE"),
+            "bid": item.get("BID"),
+            "ask": item.get("OFFER"),
+            "volume": item.get("VOLTODAY"),
+            "time": item.get("SYSTIME")
+        })
 
-  } else {
+    return result
 
-    const position = positions[ticker];
 
-    if (!position || position.quantity < quantity) {
-      alert("Недостаточно акций");
-      return;
+async def fetch_candles(ticker, interval=60, limit=300):
+    interval = int(interval)
+    limit = min(int(limit), 500)
+
+    data = await moex_get(
+        f"engines/stock/markets/shares/securities/{ticker}/candles",
+        {
+            "interval": interval,
+            "start": 0,
+            "iss.meta": "off"
+        }
+    )
+
+    candles = moex_table(data, "candles")
+
+    if not candles:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Нет свечей по тикеру {ticker}"
+        )
+
+    df = pd.DataFrame(candles)
+
+    df = df.rename(columns={
+        "begin": "time",
+        "open": "open",
+        "high": "high",
+        "low": "low",
+        "close": "close",
+        "volume": "volume"
+    })
+
+    for column in [
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume"
+    ]:
+        df[column] = pd.to_numeric(
+            df[column],
+            errors="coerce"
+        )
+
+    df = df.dropna(
+        subset=["open", "high", "low", "close"]
+    )
+
+    return df.tail(limit).reset_index(drop=True)
+
+
+async def fetch_orderbook(ticker):
+    data = await moex_get(
+        f"engines/stock/markets/shares/securities/{ticker}/orderbook",
+        {
+            "iss.meta": "off"
+        }
+    )
+
+    bids = moex_table(data, "orderbook")
+
+    return bids
+
+
+# ============================================================
+# BASIC API ENDPOINTS
+# ============================================================
+
+@app.get("/api/health")
+async def health():
+    return {
+        "status": "ok",
+        "app": APP_NAME,
+        "time": datetime.utcnow().isoformat()
     }
 
-    const average = position.cost / position.quantity;
 
-    profit += (price - average) * quantity;
+@app.get("/api/quotes")
+async def api_quotes():
+    settings = get_settings()
+    tickers = settings.get(
+        "watchlist",
+        DEFAULT_SETTINGS["watchlist"]
+    )
 
-    cash += price * quantity;
+    return await fetch_market_quotes(tickers)
 
-    position.quantity -= quantity;
-    position.cost -= average * quantity;
 
-    if (position.quantity === 0) {
-      delete positions[ticker];
+@app.get("/api/quotes/{ticker}")
+async def api_quote(ticker: str):
+    return await fetch_quote(ticker.upper())
+
+
+@app.get("/api/candles/{ticker}")
+async def api_candles(
+    ticker: str,
+    interval: int = Query(60),
+    limit: int = Query(300)
+):
+    df = await fetch_candles(
+        ticker.upper(),
+        interval,
+        limit
+    )
+
+    return df.to_dict(orient="records")
+
+
+@app.get("/api/orderbook/{ticker}")
+async def api_orderbook(ticker: str):
+    return await fetch_orderbook(ticker.upper())
+
+
+# ============================================================
+# PART 2 CONTINUES IN THE SAME FILE
+# ============================================================
+# ============================================================
+# TECHNICAL INDICATORS
+# ============================================================
+
+def calculate_ema(series, period):
+    return series.ewm(
+        span=period,
+        adjust=False
+    ).mean()
+
+
+def calculate_rsi(series, period=14):
+    delta = series.diff()
+
+    gain = delta.clip(lower=0)
+    loss = -delta.clip(upper=0)
+
+    avg_gain = gain.ewm(
+        alpha=1 / period,
+        adjust=False
+    ).mean()
+
+    avg_loss = loss.ewm(
+        alpha=1 / period,
+        adjust=False
+    ).mean()
+
+    rs = avg_gain / avg_loss.replace(0, np.nan)
+
+    return 100 - (100 / (1 + rs))
+
+
+def calculate_atr(df, period=14):
+    high = df["high"]
+    low = df["low"]
+    close = df["close"]
+
+    previous_close = close.shift(1)
+
+    tr = pd.concat([
+        high - low,
+        (high - previous_close).abs(),
+        (low - previous_close).abs()
+    ], axis=1).max(axis=1)
+
+    return tr.ewm(
+        alpha=1 / period,
+        adjust=False
+    ).mean()
+
+
+def calculate_indicators(df):
+    df = df.copy()
+
+    df["ema20"] = calculate_ema(df["close"], 20)
+    df["ema50"] = calculate_ema(df["close"], 50)
+    df["ema200"] = calculate_ema(df["close"], 200)
+
+    df["rsi"] = calculate_rsi(df["close"])
+
+    ema12 = calculate_ema(df["close"], 12)
+    ema26 = calculate_ema(df["close"], 26)
+
+    df["macd"] = ema12 - ema26
+    df["macd_signal"] = calculate_ema(
+        df["macd"],
+        9
+    )
+
+    df["atr"] = calculate_atr(df)
+
+    df["volume_avg"] = df["volume"].rolling(
+        20
+    ).mean()
+
+    return df
+
+
+def analyze_dataframe(df):
+    if len(df) < 210:
+        return {
+            "signal": "WAIT",
+            "confidence": 0,
+            "reason": "Недостаточно исторических данных",
+            "indicators": {}
+        }
+
+    df = calculate_indicators(df)
+
+    last = df.iloc[-1]
+    previous = df.iloc[-2]
+
+    score = 0
+    reasons = []
+
+    price = float(last["close"])
+
+    if last["ema20"] > last["ema50"]:
+        score += 1
+        reasons.append("EMA20 выше EMA50")
+
+    else:
+        score -= 1
+        reasons.append("EMA20 ниже EMA50")
+
+    if last["ema50"] > last["ema200"]:
+        score += 1
+        reasons.append("EMA50 выше EMA200")
+
+    else:
+        score -= 1
+        reasons.append("EMA50 ниже EMA200")
+
+    if last["rsi"] < 30:
+        score += 1
+        reasons.append("RSI указывает на перепроданность")
+
+    elif last["rsi"] > 70:
+        score -= 1
+        reasons.append("RSI указывает на перекупленность")
+
+    if last["macd"] > last["macd_signal"]:
+        score += 1
+        reasons.append("MACD выше сигнальной линии")
+
+    else:
+        score -= 1
+        reasons.append("MACD ниже сигнальной линии")
+
+    if (
+        pd.notna(last["volume_avg"])
+        and last["volume"] > last["volume_avg"]
+    ):
+        score += 1
+        reasons.append("Объём выше среднего")
+
+    if score >= 3:
+        signal = "BUY"
+
+    elif score <= -3:
+        signal = "SELL"
+
+    else:
+        signal = "WAIT"
+
+    confidence = min(
+        95,
+        int(abs(score) / 5 * 100)
+    )
+
+    return {
+        "signal": signal,
+        "confidence": confidence,
+        "score": score,
+        "price": price,
+        "reason": reasons,
+        "indicators": {
+            "ema20": round(float(last["ema20"]), 3),
+            "ema50": round(float(last["ema50"]), 3),
+            "ema200": round(float(last["ema200"]), 3),
+            "rsi": round(float(last["rsi"]), 2),
+            "macd": round(float(last["macd"]), 4),
+            "macd_signal": round(
+                float(last["macd_signal"]),
+                4
+            ),
+            "atr": round(float(last["atr"]), 4)
+        }
     }
 
-    document.getElementById("message").textContent =
-      "Виртуальная продажа " + ticker;
-  }
 
-  update();
-}
+# ============================================================
+# PORTFOLIO
+# ============================================================
 
-function update() {
+async def get_current_prices():
+    positions = get_positions()
 
-  let portfolio = 0;
+    if not positions:
+        return {}
 
-  for (const ticker in positions) {
-    portfolio +=
-      positions[ticker].quantity * prices[ticker];
-  }
+    tickers = [
+        position["ticker"]
+        for position in positions
+    ]
 
-  document.getElementById("balance").textContent =
-    money(cash + portfolio);
+    quotes = await fetch_market_quotes(tickers)
 
-  document.getElementById("profit").textContent =
-    money(profit);
+    return {
+        quote["ticker"]: quote["price"]
+        for quote in quotes
+        if quote.get("price") is not None
+    }
 
-  document.getElementById("positions").innerHTML =
-    Object.keys(positions).length
-      ? Object.entries(positions).map(([ticker, p]) =>
-          `<p>${ticker}: ${p.quantity} шт.</p>`
-        ).join("")
-      : "Нет открытых позиций.";
-}
 
-function stopTrading() {
+async def calculate_portfolio():
+    account = get_account()
+    positions = get_positions()
 
-  stopped = true;
+    prices = await get_current_prices()
 
-  document.getElementById("status").textContent =
-    "STOPPED";
+    total_value = account["balance"]
+    unrealized_pnl = 0
+    position_data = []
 
-  document.getElementById("message").textContent =
-    "Демо-торговля остановлена.";
-}
+    for position in positions:
+        ticker = position["ticker"]
 
-document.getElementById("mode").addEventListener(
-  "change", function() {
+        price = prices.get(
+            ticker,
+            position["average_price"]
+        )
 
-    document.getElementById("modeInfo").textContent =
-      this.value === "auto"
-      ? "Автоматическая торговля пока не реализована. Этот режим не создаёт заявки."
-      : "Каждую виртуальную сделку подтверждаешь самостоятельно.";
-  }
-);
+        quantity = position["quantity"]
+        average = position["average_price"]
 
-update();
+        market_value = price * quantity
 
-</script>
+        pnl = (
+            price - average
+        ) * quantity
 
-</body>
-</html>
+        total_value += market_value
+        unrealized_pnl += pnl
+
+        position_data.append({
+            **position,
+            "current_price": price,
+            "market_value": market_value,
+            "unrealized_pnl": pnl,
+            "pnl_percent": (
+                (price / average - 1) * 100
+                if average else 0
+            )
+        })
+
+    return {
+        "balance": account["balance"],
+        "initial_capital": account["initial_capital"],
+        "positions_value": total_value - account["balance"],
+        "total_value": total_value,
+        "unrealized_pnl": unrealized_pnl,
+        "positions": position_data
+    }
+
+
+# ============================================================
+# RISK MANAGEMENT
+# ============================================================
+
+def calculate_open_risk():
+    positions = get_positions()
+
+    total_risk = 0
+
+    for position in positions:
+        stop = position["stop_loss"]
+
+        if stop > 0:
+            risk = (
+                position["average_price"] - stop
+            ) * position["quantity"]
+
+            total_risk += max(0, risk)
+
+    return total_risk
+
+
+def risk_check(
+    ticker,
+    quantity,
+    price,
+    stop_loss
+):
+    settings = get_settings()
+    account = get_account()
+
+    balance = account["balance"]
+
+    if quantity <= 0:
+        return False, "Количество должно быть больше нуля"
+
+    if price <= 0:
+        return False, "Некорректная цена"
+
+    if stop_loss <= 0 or stop_loss >= price:
+        return False, "Stop-loss должен быть ниже цены покупки"
+
+    risk_per_trade = settings["risk_per_trade"]
+    max_open_risk = settings["max_open_risk"]
+    max_position_percent = settings["max_position_percent"]
+
+    trade_risk = (
+        price - stop_loss
+    ) * quantity
+
+    allowed_risk = balance * (
+        risk_per_trade / 100
+    )
+
+    if trade_risk > allowed_risk:
+        return False, "Превышен риск на одну сделку"
+
+    current_open_risk = calculate_open_risk()
+
+    max_total_risk = balance * (
+        max_open_risk / 100
+    )
+
+    if (
+        current_open_risk + trade_risk
+        > max_total_risk
+    ):
+        return False, "Превышен общий открытый риск"
+
+    position_value = price * quantity
+
+    max_position_value = balance * (
+        max_position_percent / 100
+    )
+
+    if position_value > max_position_value:
+        return False, "Превышен максимальный размер позиции"
+
+    return True, "OK"
+
+
+def calculate_position_size(
+    balance,
+    price,
+    stop_loss,
+    risk_percent
+):
+    if price <= stop_loss or stop_loss <= 0:
+        return 0
+
+    risk_amount = balance * (
+        risk_percent / 100
+    )
+
+    risk_per_share = price - stop_loss
+
+    if risk_per_share <= 0:
+        return 0
+
+    quantity = math.floor(
+        risk_amount / risk_per_share
+    )
+
+    return max(0, quantity)
+
+
+# ============================================================
+# REQUEST MODELS
+# ============================================================
+
+class BuyRequest(BaseModel):
+    ticker: str
+    quantity: int = Field(gt=0)
+    price: Optional[float] = None
+    stop_loss: float = Field(gt=0)
+    take_profit: Optional[float] = None
+
+
+class SellRequest(BaseModel):
+    ticker: str
+    quantity: int = Field(gt=0)
+    price: Optional[float] = None
+
+
+class RiskBuyRequest(BaseModel):
+    ticker: str
+    price: Optional[float] = None
+    stop_loss: float = Field(gt=0)
+
+
+class SettingsRequest(BaseModel):
+    risk_per_trade: Optional[float] = None
+    max_open_risk: Optional[float] = None
+    daily_loss_limit: Optional[float] = None
+    max_drawdown: Optional[float] = None
+    max_position_percent: Optional[float] = None
+    commission: Optional[float] = None
+    auto_trade: Optional[bool] = None
+    watchlist: Optional[List[str]] = None
+
+
+# ============================================================
+# PAPER BUY
+# ============================================================
+
+async def execute_buy(
+    ticker,
+    quantity,
+    price,
+    stop_loss,
+    take_profit=None
+):
+    ticker = ticker.upper()
+
+    settings = get_settings()
+    account = get_account()
+
+    commission_rate = settings["commission"]
+
+    commission = (
+        price * quantity
+        * commission_rate / 100
+    )
+
+    total_cost = (
+        price * quantity
+        + commission
+    )
+
+    if total_cost > account["balance"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Недостаточно виртуальных средств"
+        )
+
+    allowed, message = risk_check(
+        ticker,
+        quantity,
+        price,
+        stop_loss
+    )
+
+    if not allowed:
+        raise HTTPException(
+            status_code=400,
+            detail=message
+        )
+
+    with get_db() as db:
+
+        db.execute("""
+            UPDATE account
+            SET balance = balance - ?
+            WHERE id=1
+        """, (total_cost,))
+
+        existing = db.execute("""
+            SELECT * FROM positions
+            WHERE ticker=?
+        """, (ticker,)).fetchone()
+
+        if existing:
+
+            old_quantity = existing["quantity"]
+            old_average = existing["average_price"]
+
+            new_quantity = old_quantity + quantity
+
+            new_average = (
+                old_average * old_quantity
+                + price * quantity
+            ) / new_quantity
+
+            db.execute("""
+                UPDATE positions
+                SET quantity=?,
+                    average_price=?,
+                    stop_loss=?,
+                    take_profit=?
+                WHERE ticker=?
+            """, (
+                new_quantity,
+                new_average,
+                stop_loss,
+                take_profit or 0,
+                ticker
+            ))
+
+        else:
+
+            db.execute("""
+                INSERT INTO positions
+                (
+                    ticker,
+                    quantity,
+                    average_price,
+                    stop_loss,
+                    take_profit,
+                    opened_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (
+                ticker,
+                quantity,
+                price,
+                stop_loss,
+                take_profit or 0,
+                datetime.utcnow().isoformat()
+            ))
+
+        db.execute("""
+            INSERT INTO trades
+            (
+                ticker,
+                side,
+                quantity,
+                price,
+                commission,
+                pnl,
+                created_at
+            )
+            VALUES (?, 'BUY', ?, ?, ?, 0, ?)
+        """, (
+            ticker,
+            quantity,
+            price,
+            commission,
+            datetime.utcnow().isoformat()
+        ))
+
+    add_alert(
+        f"Виртуальная покупка {ticker}: {quantity} шт. по {price}",
+        ticker,
+        "success"
+    )
+
+    return {
+        "success": True,
+        "ticker": ticker,
+        "quantity": quantity,
+        "price": price,
+        "commission": commission,
+        "total_cost": total_cost
+    }
+
+
+# ============================================================
+# PAPER SELL
+# ============================================================
+
+async def execute_sell(
+    ticker,
+    quantity,
+    price
+):
+    ticker = ticker.upper()
+
+    settings = get_settings()
+
+    commission_rate = settings["commission"]
+
+    with get_db() as db:
+
+        position = db.execute("""
+            SELECT * FROM positions
+            WHERE ticker=?
+        """, (ticker,)).fetchone()
+
+        if not position:
+            raise HTTPException(
+                status_code=404,
+                detail="Позиция не найдена"
+            )
+
+        if quantity > position["quantity"]:
+            raise HTTPException(
+                status_code=400,
+                detail="Недостаточно акций для продажи"
+            )
+
+        average = position["average_price"]
+
+        gross_value = price * quantity
+
+        commission = (
+            gross_value
+            * commission_rate / 100
+        )
+
+        pnl = (
+            price - average
+        ) * quantity - commission
+
+        net_value = gross_value - commission
+
+        db.execute("""
+            UPDATE account
+            SET balance = balance + ?
+            WHERE id=1
+        """, (net_value,))
+
+        remaining = (
+            position["quantity"] - quantity
+        )
+
+        if remaining == 0:
+
+            db.execute("""
+                DELETE FROM positions
+                WHERE ticker=?
+            """, (ticker,))
+
+        else:
+
+            db.execute("""
+                UPDATE positions
+                SET quantity=?
+                WHERE ticker=?
+            """, (
+                remaining,
+                ticker
+            ))
+
+        db.execute("""
+            INSERT INTO trades
+            (
+                ticker,
+                side,
+                quantity,
+                price,
+                commission,
+                pnl,
+                created_at
+            )
+            VALUES (?, 'SELL', ?, ?, ?, ?, ?)
+        """, (
+            ticker,
+            quantity,
+            price,
+            commission,
+            pnl,
+            datetime.utcnow().isoformat()
+        ))
+
+    add_alert(
+        f"Виртуальная продажа {ticker}: {quantity} шт. по {price}",
+        ticker,
+        "success"
+    )
+
+    return {
+        "success": True,
+        "ticker": ticker,
+        "quantity": quantity,
+        "price": price,
+        "commission": commission,
+        "pnl": pnl
+    }
+
+
+# ============================================================
+# PART 3 CONTINUES IN THE SAME FILE
+# ============================================================
+      # ============================================================
+# TRADING ENDPOINTS
+# ============================================================
+
+@app.post("/api/buy")
+async def api_buy(request: BuyRequest):
+    price = request.price
+
+    if price is None:
+        quote = await fetch_quote(request.ticker.upper())
+        price = quote["price"]
+
+    if price is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Не удалось получить цену"
+        )
+
+    return await execute_buy(
+        request.ticker,
+        request.quantity,
+        float(price),
+        request.stop_loss,
+        request.take_profit
+    )
+
+
+@app.post("/api/buy/risk-sized")
+async def api_risk_buy(request: RiskBuyRequest):
+    price = request.price
+
+    if price is None:
+        quote = await fetch_quote(request.ticker.upper())
+        price = quote["price"]
+
+    if price is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Не удалось получить цену"
+        )
+
+    account = get_account()
+    settings = get_settings()
+
+    quantity = calculate_position_size(
+        account["balance"],
+        float(price),
+        request.stop_loss,
+        settings["risk_per_trade"]
+    )
+
+    if quantity <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Размер позиции равен нулю"
+        )
+
+    return await execute_buy(
+        request.ticker,
+        quantity,
+        float(price),
+        request.stop_loss
+    )
+
+
+@app.post("/api/sell")
+async def api_sell(request: SellRequest):
+    price = request.price
+
+    if price is None:
+        quote = await fetch_quote(request.ticker.upper())
+        price = quote["price"]
+
+    if price is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Не удалось получить цену"
+        )
+
+    return await execute_sell(
+        request.ticker,
+        request.quantity,
+        float(price)
+    )
+
+
+@app.post("/api/close/{ticker}")
+async def api_close(ticker: str):
+    ticker = ticker.upper()
+
+    positions = get_positions()
+
+    position = next(
+        (
+            item for item in positions
+            if item["ticker"] == ticker
+        ),
+        None
+    )
+
+    if not position:
+        raise HTTPException(
+            status_code=404,
+            detail="Позиция не найдена"
+        )
+
+    quote = await fetch_quote(ticker)
+
+    if quote["price"] is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Не удалось получить цену"
+        )
+
+    return await execute_sell(
+        ticker,
+        position["quantity"],
+        float(quote["price"])
+    )
+
+
+# ============================================================
+# PORTFOLIO ENDPOINTS
+# ============================================================
+
+@app.get("/api/portfolio")
+async def api_portfolio():
+    return await calculate_portfolio()
+
+
+@app.get("/api/dashboard")
+async def api_dashboard():
+    portfolio = await calculate_portfolio()
+    account = get_account()
+
+    return {
+        **portfolio,
+        "account": account,
+        "open_positions": len(portfolio["positions"])
+    }
+
+
+# ============================================================
+# TECHNICAL ANALYSIS
+# ============================================================
+
+@app.get("/api/analyze/{ticker}")
+async def api_analyze(ticker: str):
+    ticker = ticker.upper()
+
+    df = await fetch_candles(
+        ticker,
+        interval=60,
+        limit=500
+    )
+
+    analysis = analyze_dataframe(df)
+
+    analysis["ticker"] = ticker
+
+    return analysis
+
+
+# ============================================================
+# TRADES
+# ============================================================
+
+@app.get("/api/trades")
+async def api_trades(limit: int = 100):
+    limit = min(max(limit, 1), 500)
+
+    with get_db() as db:
+        rows = db.execute("""
+            SELECT *
+            FROM trades
+            ORDER BY id DESC
+            LIMIT ?
+        """, (limit,)).fetchall()
+
+    return [dict(row) for row in rows]
+
+
+# ============================================================
+# EQUITY CURVE
+# ============================================================
+
+@app.get("/api/equity")
+async def api_equity(limit: int = 300):
+    limit = min(max(limit, 1), 1000)
+
+    with get_db() as db:
+        rows = db.execute("""
+            SELECT *
+            FROM equity
+            ORDER BY id DESC
+            LIMIT ?
+        """, (limit,)).fetchall()
+
+    result = [dict(row) for row in rows]
+
+    return list(reversed(result))
+
+
+async def save_equity():
+    portfolio = await calculate_portfolio()
+
+    with get_db() as db:
+        db.execute("""
+            INSERT INTO equity (value, created_at)
+            VALUES (?, ?)
+        """, (
+            portfolio["total_value"],
+            datetime.utcnow().isoformat()
+        ))
+
+
+# ============================================================
+# ALERTS
+# ============================================================
+
+@app.get("/api/alerts")
+async def api_alerts(limit: int = 100):
+    limit = min(max(limit, 1), 500)
+
+    with get_db() as db:
+        rows = db.execute("""
+            SELECT *
+            FROM alerts
+            ORDER BY id DESC
+            LIMIT ?
+        """, (limit,)).fetchall()
+
+    return [dict(row) for row in rows]
+
+
+@app.delete("/api/alerts")
+async def clear_alerts():
+    with get_db() as db:
+        db.execute("DELETE FROM alerts")
+
+    return {"success": True}
+
+
+# ============================================================
+# STATISTICS
+# ============================================================
+
+@app.get("/api/stats")
+async def api_stats():
+    with get_db() as db:
+
+        trades = db.execute("""
+            SELECT *
+            FROM trades
+            ORDER BY id
+        """).fetchall()
+
+        account = db.execute("""
+            SELECT *
+            FROM account
+            WHERE id=1
+        """).fetchone()
+
+    sell_trades = [
+        dict(row)
+        for row in trades
+        if row["side"] == "SELL"
+    ]
+
+    total_trades = len(trades)
+    closed_trades = len(sell_trades)
+
+    wins = [
+        trade for trade in sell_trades
+        if trade["pnl"] > 0
+    ]
+
+    losses = [
+        trade for trade in sell_trades
+        if trade["pnl"] < 0
+    ]
+
+    total_pnl = sum(
+        trade["pnl"]
+        for trade in sell_trades
+    )
+
+    win_rate = (
+        len(wins) / closed_trades * 100
+        if closed_trades else 0
+    )
+
+    return {
+        "total_trades": total_trades,
+        "closed_trades": closed_trades,
+        "winning_trades": len(wins),
+        "losing_trades": len(losses),
+        "win_rate": round(win_rate, 2),
+        "realized_pnl": round(total_pnl, 2),
+        "balance": account["balance"],
+        "initial_capital": account["initial_capital"]
+    }
+
+
+# ============================================================
+# SETTINGS
+# ============================================================
+
+@app.get("/api/settings")
+async def api_get_settings():
+    return get_settings()
+
+
+@app.post("/api/settings")
+async def api_save_settings(request: SettingsRequest):
+    values = request.model_dump(
+        exclude_none=True
+    )
+
+    for key, value in values.items():
+
+        if key == "watchlist":
+            value = [
+                ticker.upper()
+                for ticker in value
+            ]
+
+        if key in [
+            "risk_per_trade",
+            "max_open_risk",
+            "daily_loss_limit",
+            "max_drawdown",
+            "max_position_percent",
+            "commission"
+        ]:
+            if value < 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Некорректное значение {key}"
+                )
+
+        save_setting(key, value)
+
+    return {
+        "success": True,
+        "settings": get_settings()
+    }
+
+
+# ============================================================
+# BACKTEST
+# ============================================================
+
+def run_backtest(df, initial_capital=100000):
+    if len(df) < 220:
+        raise HTTPException(
+            status_code=400,
+            detail="Недостаточно данных для тестирования"
+        )
+
+    cash = float(initial_capital)
+    quantity = 0
+    average_price = 0
+
+    trades = []
+    equity_values = []
+
+    for i in range(210, len(df)):
+
+        sample = df.iloc[:i + 1]
+
+        analysis = analyze_dataframe(sample)
+
+        price = float(
+            sample.iloc[-1]["close"]
+        )
+
+        if analysis["signal"] == "BUY" and quantity == 0:
+
+            invest = cash * 0.20
+
+            buy_quantity = math.floor(
+                invest / price
+            )
+
+            if buy_quantity > 0:
+
+                quantity = buy_quantity
+                average_price = price
+
+                cash -= (
+                    buy_quantity * price
+                )
+
+                trades.append({
+                    "side": "BUY",
+                    "price": price,
+                    "quantity": buy_quantity,
+                    "index": i
+                })
+
+        elif analysis["signal"] == "SELL" and quantity > 0:
+
+            cash += quantity * price
+
+            pnl = (
+                price - average_price
+            ) * quantity
+
+            trades.append({
+                "side": "SELL",
+                "price": price,
+                "quantity": quantity,
+                "pnl": pnl,
+                "index": i
+            })
+
+            quantity = 0
+            average_price = 0
+
+        equity = cash + quantity * price
+
+        equity_values.append({
+            "index": i,
+            "equity": equity
+        })
+
+    final_price = float(
+        df.iloc[-1]["close"]
+    )
+
+    final_equity = (
+        cash + quantity * final_price
+    )
+
+    profit = (
+        final_equity - initial_capital
+    )
+
+    return {
+        "initial_capital": initial_capital,
+        "final_equity": round(final_equity, 2),
+        "profit": round(profit, 2),
+        "profit_percent": round(
+            profit / initial_capital * 100,
+            2
+        ),
+        "trades": trades,
+        "equity": equity_values
+    }
+
+
+@app.post("/api/backtest/{ticker}")
+async def api_backtest(
+    ticker: str,
+    interval: int = 60,
+    limit: int = 500
+):
+    df = await fetch_candles(
+        ticker.upper(),
+        interval,
+        limit
+    )
+
+    return run_backtest(df)
+
+
+# ============================================================
+# PART 4 CONTINUES IN THE SAME FILE
+# ============================================================
+      # ============================================================
+# TRADING ENGINE
+# ============================================================
+
+@app.get("/api/engine/status")
+async def api_engine_status():
+    with get_db() as db:
+        row = db.execute("""
+            SELECT *
+            FROM engine
+            WHERE id=1
+        """).fetchone()
+
+    return dict(row)
+
+
+@app.post("/api/engine/start")
+async def api_engine_start():
+    with get_db() as db:
+        db.execute("""
+            UPDATE engine
+            SET running=1
+            WHERE id=1
+        """)
+
+    add_alert(
+        "Торговый движок запущен",
+        level="success"
+    )
+
+    return {
+        "success": True,
+        "running": True
+    }
+
+
+@app.post("/api/engine/stop")
+async def api_engine_stop():
+    with get_db() as db:
+        db.execute("""
+            UPDATE engine
+            SET running=0
+            WHERE id=1
+        """)
+
+    add_alert(
+        "Торговый движок остановлен",
+        level="warning"
+    )
+
+    return {
+        "success": True,
+        "running": False
+    }
+
+
+@app.post("/api/engine/tick")
+async def api_engine_tick():
+    with get_db() as db:
+        engine = db.execute("""
+            SELECT *
+            FROM engine
+            WHERE id=1
+        """).fetchone()
+
+    if not engine["running"]:
+        return {
+            "success": False,
+            "message": "Движок остановлен"
+        }
+
+    settings = get_settings()
+
+    watchlist = settings.get(
+        "watchlist",
+        DEFAULT_SETTINGS["watchlist"]
+    )
+
+    results = []
+
+    for ticker in watchlist:
+
+        try:
+            df = await fetch_candles(
+                ticker,
+                interval=60,
+                limit=300
+            )
+
+            analysis = analyze_dataframe(df)
+
+            results.append({
+                "ticker": ticker,
+                "signal": analysis["signal"],
+                "confidence": analysis["confidence"],
+                "price": analysis.get("price"),
+                "reason": analysis["reason"]
+            })
+
+        except Exception as error:
+
+            logger.error(
+                "Engine error for %s: %s",
+                ticker,
+                error
+            )
+
+            results.append({
+                "ticker": ticker,
+                "signal": "ERROR",
+                "message": str(error)
+            })
+
+    await save_equity()
+
+    with get_db() as db:
+        db.execute("""
+            UPDATE engine
+            SET last_tick=?
+            WHERE id=1
+        """, (
+            datetime.utcnow().isoformat(),
+        ))
+
+    return {
+        "success": True,
+        "results": results
+    }
+
+
+# ============================================================
+# ACCOUNT RESET
+# ============================================================
+
+@app.post("/api/account/reset")
+async def api_account_reset():
+    settings = get_settings()
+
+    initial_capital = float(
+        settings["initial_capital"]
+    )
+
+    with get_db() as db:
+
+        db.execute("""
+            UPDATE account
+            SET balance=?,
+                initial_capital=?
+            WHERE id=1
+        """, (
+            initial_capital,
+            initial_capital
+        ))
+
+        db.execute("DELETE FROM positions")
+        db.execute("DELETE FROM trades")
+        db.execute("DELETE FROM alerts")
+        db.execute("DELETE FROM equity")
+
+        db.execute("""
+            INSERT INTO equity (value, created_at)
+            VALUES (?, ?)
+        """, (
+            initial_capital,
+            datetime.utcnow().isoformat()
+        ))
+
+        db.execute("""
+            UPDATE engine
+            SET running=0,
+                last_tick=NULL
+            WHERE id=1
+        """)
+
+    return {
+        "success": True,
+        "balance": initial_capital
+    }
+
+
+# ============================================================
+# STARTUP AND SHUTDOWN
+# ============================================================
+
+@app.on_event("startup")
+async def startup_event():
+    init_db()
+
+    logger.info(
+        "%s started",
+        APP_NAME
+    )
+
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    logger.info(
+        "%s stopped",
+        APP_NAME
+    )
+
+
+# ============================================================
+# ROOT
+# ============================================================
+
+@app.get("/")
+async def root():
+    return {
+        "app": APP_NAME,
+        "version": "1.0.0",
+        "status": "running",
+        "paper_trading": True
+    }
+
+
+# ============================================================
+# END OF BACKEND
+# ============================================================
