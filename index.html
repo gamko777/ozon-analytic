@@ -1,91 +1,143 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ru">
 <head>
-<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#07111d"><title>SNIPER ULTIMATE GOLD AI 3.0</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#07111d">
+<title>SNIPER ULTIMATE GOLD AI 3.0</title>
 <style>
-:root{color-scheme:dark;--bg:#07111d;--panel:#101e2d;--panel2:#15283a;--line:#263b50;--text:#e8f1fa;--muted:#8da3b7;--green:#20d69a;--red:#ff6478;--yellow:#ffc857;--blue:#65a9ff}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px Arial,sans-serif}header{padding:15px max(14px,calc((100% - 1200px)/2));background:#0b1927;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}h1{font-size:19px;margin:0 0 5px;letter-spacing:1px}.sub,.muted,.hint{color:var(--muted)}.sub{font-size:10px;letter-spacing:1px}main{max-width:1200px;margin:auto;padding:12px;display:grid;gap:12px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:13px;min-width:0}.row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}.metric{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:10px;min-width:0}.metric b{display:block;font-size:18px;margin-top:5px;overflow-wrap:anywhere}.small{font-size:11px}.muted{font-size:12px}.tabs,.tfbar{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}button,select,input{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:9px 11px;font-size:13px}button{cursor:pointer}button.active{border-color:var(--blue);background:#183653}button.buy{background:#123b32;border-color:#247d62}button.sell{background:#45232c;border-color:#8d4050}button:disabled{opacity:.45;cursor:not-allowed}input{max-width:100%}canvas{display:block;width:100%;height:300px;background:#0a1724;border:1px solid var(--line);border-radius:9px}iframe{width:100%;height:360px;border:0;border-radius:9px;background:#0a1724}.badge{padding:4px 8px;border-radius:20px;background:#263b50;font-size:10px}.green{color:var(--green)}.red{color:var(--red)}.yellow{color:var(--yellow)}.tablewrap{overflow:auto}table{border-collapse:collapse;width:100%;font-size:12px}td,th{text-align:left;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--muted);font-weight:normal}.assetgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:6px}.assetgrid button{padding:8px 5px}.assetgrid button span{display:block;color:var(--muted);font-size:10px;margin-top:3px}.notice{padding:9px;border:1px solid var(--line);border-radius:8px;color:var(--muted);font-size:12px}.statusdot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--yellow);margin-right:6px}.log{font-size:12px;padding:7px 0;border-bottom:1px solid var(--line)}.log time{color:var(--muted)}.split{display:grid;grid-template-columns:1.3fr 1fr;gap:12px}.right{text-align:right}.footer{text-align:center;color:var(--muted);font-size:10px;padding:10px}@media(max-width:720px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.split{grid-template-columns:1fr}iframe{height:280px}canvas{height:260px}}@media(max-width:420px){header{position:static}.panel{padding:10px}button,select,input{padding:8px;font-size:12px}}
-</style></head>
+:root{color-scheme:dark;--bg:#07111d;--panel:#101e2d;--panel2:#15283a;--line:#263b50;--text:#e8f1fa;--muted:#8da3b7;--green:#20d69a;--red:#ff6478;--yellow:#ffc857;--blue:#65a9ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px Arial,sans-serif}
+header{padding:15px max(14px,calc((100% - 1200px)/2));background:#0b1927;border-bottom:1px solid var(--line)}
+h1{font-size:19px;margin:0 0 5px;letter-spacing:1px}.sub,.muted{color:var(--muted)}.sub{font-size:10px;letter-spacing:1px}
+main{max-width:1200px;margin:auto;padding:12px;display:grid;gap:12px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:13px;min-width:0}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+.metric{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:10px;min-width:0}
+.metric b{display:block;font-size:18px;margin-top:5px;overflow-wrap:anywhere}.muted{font-size:12px}
+button,select,input{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:9px 11px;font-size:13px}
+button{cursor:pointer}button.active{border-color:var(--blue);background:#183653}button.buy{background:#123b32;border-color:#247d62}button.sell{background:#45232c;border-color:#8d4050}button:disabled{opacity:.45;cursor:not-allowed}
+input{max-width:100%}.badge{padding:4px 8px;border-radius:20px;background:#263b50;font-size:10px}
+.green{color:var(--green)}.red{color:var(--red)}.yellow{color:var(--yellow)}
+.tfbar,.assetgrid{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
+.assetgrid button{min-width:72px;padding:8px 10px}.assetgrid button span{display:block;color:var(--muted);font-size:10px;margin-top:3px}
+canvas{display:block;width:100%;height:310px;background:#0a1724;border:1px solid var(--line);border-radius:9px}
+.tablewrap{overflow:auto}table{border-collapse:collapse;width:100%;font-size:12px}td,th{text-align:left;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--muted);font-weight:normal}
+.notice{padding:9px;border:1px solid var(--line);border-radius:8px;color:var(--muted);font-size:12px;margin-top:10px}
+.log{font-size:12px;padding:7px 0;border-bottom:1px solid var(--line)}.footer{text-align:center;color:var(--muted);font-size:10px;padding:10px}
+@media(max-width:720px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}canvas{height:260px}}
+</style>
+</head>
 <body>
 <header><h1>SNIPER ULTIMATE <span class="green">GOLD AI 3.0</span></h1><div class="sub">MOEX ISS · HEIKIN ASHI · 8 TIMEFRAMES · VIRTUAL TRADING · INDEXEDDB</div></header>
 <main>
 <section class="panel">
- <div class="row"><b>РЫНОК И ИНСТРУМЕНТЫ</b><span id="connection" class="badge yellow">ПОДКЛЮЧЕНИЕ…</span></div>
- <div class="row" style="margin-top:10px"><div><span class="muted">Актив</span><select id="assetSelect"></select></div><div><span class="muted">Добавить тикер</span><input id="customTicker" placeholder="Например, SBER" maxlength="12"><button id="addTicker">Добавить</button></div><button id="refresh">Обновить данные</button></div>
- <div id="assetGrid" class="assetgrid" style="margin-top:10px"></div>
- <div class="grid" style="margin-top:10px"><div class="metric"><span class="muted">Цена MOEX</span><b id="price">—</b></div><div class="metric"><span class="muted">Изменение свечи</span><b id="change">—</b></div><div class="metric"><span class="muted">Последняя свеча</span><b id="lastTime">—</b></div><div class="metric"><span class="muted">Источник</span><b id="source">MOEX ISS</b></div></div>
+ <div class="row"><b>РЫНОК И ИНСТРУМЕНТЫ</b><span id="connection" class="badge yellow">ОЖИДАНИЕ</span></div>
+ <div class="row" style="margin-top:10px">
+  <label class="muted">Актив <select id="assetSelect"></select></label>
+  <label class="muted">Добавить тикер <input id="customTicker" placeholder="Например, SBER" maxlength="12"><select id="customBoard"><option value="TQBR">TQBR</option><option value="TQTF">TQTF (фонды)</option></select><button id="addTicker">Добавить</button></label>
+  <button id="refresh">Обновить данные</button>
+ </div>
+ <div id="assetGrid" class="assetgrid"></div>
+ <div class="grid">
+  <div class="metric"><span class="muted">Цена MOEX</span><b id="price">—</b></div>
+  <div class="metric"><span class="muted">Изменение свечи</span><b id="change">—</b></div>
+  <div class="metric"><span class="muted">Последняя свеча</span><b id="lastTime">—</b></div>
+  <div class="metric"><span class="muted">Источник</span><b id="source">MOEX ISS</b></div>
+ </div>
 </section>
 <section class="panel">
  <div class="row"><b>ГРАФИК HEIKIN ASHI</b><span id="haTrend" class="badge">ОЖИДАНИЕ</span></div>
- <div class="tfbar" id="timeframes"></div><canvas id="chart" width="1100" height="340" aria-label="График Heikin Ashi"></canvas>
+ <div class="tfbar" id="timeframes"></div>
+ <canvas id="chart" width="1100" height="340"></canvas>
  <div class="muted" id="signalText" style="margin-top:8px">Загрузка исторических свечей MOEX.</div>
- <div class="row" style="margin-top:10px"><button class="buy" id="manualBuy">Виртуальный BUY</button><button class="sell" id="manualSell">Виртуальный SELL</button><label class="muted"><input type="checkbox" id="autoEnabled" checked> Автоторговля выбранного интервала</label></div>
+ <div class="row" style="margin-top:10px">
+  <button class="buy" id="manualBuy">Виртуальный BUY</button><button class="sell" id="manualSell">Виртуальный SELL</button>
+  <label class="muted"><input type="checkbox" id="autoEnabled"> Автоторговля выбранного интервала</label>
+ </div>
 </section>
 <section class="panel">
  <div class="row"><b>ВИРТУАЛЬНЫЙ СЧЁТ</b><span class="badge">БЕЗ РЕАЛЬНЫХ ЗАЯВОК</span></div>
  <div class="row" style="margin-top:10px"><label class="muted">Стартовый капитал, ₽ <input id="capital" type="number" min="1000" step="1000" value="100000"></label><button id="resetAccount">Сбросить виртуальный счёт</button></div>
- <div class="grid" style="margin-top:10px"><div class="metric"><span class="muted">Свободные средства</span><b id="cash">—</b></div><div class="metric"><span class="muted">Стоимость позиции</span><b id="positionValue">—</b></div><div class="metric"><span class="muted">Плавающий результат</span><b id="floating">—</b></div><div class="metric"><span class="muted">Закрытый результат</span><b id="realized">—</b></div></div>
+ <div class="grid" style="margin-top:10px">
+  <div class="metric"><span class="muted">Свободные средства</span><b id="cash">—</b></div>
+  <div class="metric"><span class="muted">Стоимость позиции</span><b id="positionValue">—</b></div>
+  <div class="metric"><span class="muted">Плавающий результат</span><b id="floating">—</b></div>
+  <div class="metric"><span class="muted">Закрытый результат</span><b id="realized">—</b></div>
+ </div>
  <div class="row" style="margin-top:10px"><span class="muted">Позиция: <b id="units">0</b> шт. · Средняя цена: <b id="entry">—</b></span><span class="muted">Сделок: <b id="tradeCount">0</b></span></div>
 </section>
 <section class="panel">
- <div class="row">
-  <b>ПАНЕЛЬ AI-АНАЛИТИКА TGLD</b>
-  <span class="badge" id="goldStatus">ОЖИДАНИЕ ДАННЫХ</span>
- </div>
+ <div class="row"><b>ПАНЕЛЬ АНАЛИЗА TGLD</b><span class="badge" id="goldStatus">ОЖИДАНИЕ ДАННЫХ</span></div>
  <div class="grid" style="margin-top:10px">
-  <div class="metric"><span class="muted">Тренд 1 мин</span><b id="gold1">—</b></div>
-  <div class="metric"><span class="muted">Тренд 5 мин</span><b id="gold5">—</b></div>
-  <div class="metric"><span class="muted">Тренд 15 мин</span><b id="gold15">—</b></div>
-  <div class="metric"><span class="muted">Тренд 30 мин</span><b id="gold30">—</b></div>
-  <div class="metric"><span class="muted">Тренд 1 час</span><b id="gold60">—</b></div>
-  <div class="metric"><span class="muted">Тренд 2 часа</span><b id="gold120">—</b></div>
-  <div class="metric"><span class="muted">Тренд 4 часа</span><b id="gold240">—</b></div>
-  <div class="metric"><span class="muted">Тренд 1 день</span><b id="gold1440">—</b></div>
+  <div class="metric"><span class="muted">Тренд 1 мин</span><b id="gold1">—</b></div><div class="metric"><span class="muted">Тренд 5 мин</span><b id="gold5">—</b></div>
+  <div class="metric"><span class="muted">Тренд 15 мин</span><b id="gold15">—</b></div><div class="metric"><span class="muted">Тренд 30 мин</span><b id="gold30">—</b></div>
+  <div class="metric"><span class="muted">Тренд 1 час</span><b id="gold60">—</b></div><div class="metric"><span class="muted">Тренд 2 часа</span><b id="gold120">—</b></div>
+  <div class="metric"><span class="muted">Тренд 4 часа</span><b id="gold240">—</b></div><div class="metric"><span class="muted">Тренд 1 день</span><b id="gold1440">—</b></div>
  </div>
- <div class="notice" id="goldConclusion" style="margin-top:10px">Анализ TGLD появится после загрузки свечей MOEX.</div>
- <div class="row" style="margin-top:10px">
-  <button id="goldRefresh">Обновить анализ TGLD</button>
-  <label class="muted"><input type="checkbox" id="goldAuto" checked> Автообновление анализа</label>
- </div>
+ <div class="notice" id="goldConclusion">Анализ TGLD появится после загрузки свечей MOEX.</div>
+ <button id="goldRefresh" style="margin-top:10px">Обновить анализ TGLD</button>
 </section>
-
 <section class="panel">
  <div class="row"><b>ЖУРНАЛ ВИРТУАЛЬНЫХ СДЕЛОК</b><button id="exportTrades">Экспорт CSV</button></div>
- <div class="tablewrap" style="margin-top:10px">
-  <table>
-   <thead><tr><th>Время</th><th>Актив</th><th>Интервал</th><th>Операция</th><th>Цена</th><th>Количество</th><th>Результат</th></tr></thead>
-   <tbody id="tradeRows"><tr><td colspan="7" class="muted">Сделок пока нет.</td></tr></tbody>
-  </table>
- </div>
+ <div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Время</th><th>Актив</th><th>Интервал</th><th>Операция</th><th>Цена</th><th>Количество</th><th>Результат</th></tr></thead><tbody id="tradeRows"><tr><td colspan="7">Сделок пока нет.</td></tr></tbody></table></div>
 </section>
-
 <section class="panel">
  <div class="row"><b>ДИАГНОСТИКА И ХРАНЕНИЕ</b><span id="storageStatus" class="badge yellow">ПРОВЕРКА</span></div>
- <div id="diagnostics" style="margin-top:10px">
-  <div class="log">MOEX ISS: ожидание подключения</div>
-  <div class="log">IndexedDB: ожидание инициализации</div>
-  <div class="log">Виртуальный счёт: ожидание загрузки</div>
- </div>
- <div class="row" style="margin-top:10px">
-  <button id="backup">Скачать резервную копию</button>
-  <label>Восстановить копию <input id="restoreFile" type="file" accept=".json,application/json"></label>
- </div>
- <div class="notice" style="margin-top:10px">
-  Торговля в приложении виртуальная. Реальные заявки брокеру не отправляются.
-  Исторические данные и состояние счёта хранятся раздельно.
- </div>
+ <div id="diagnostics" style="margin-top:10px"></div>
+ <div class="row" style="margin-top:10px"><button id="backup">Скачать резервную копию</button><label>Восстановить копию <input id="restoreFile" type="file" accept=".json,application/json"></label></div>
+ <div class="notice">Торговля виртуальная. Реальные заявки брокеру не отправляются. Результаты сигналов не являются гарантией доходности.</div>
 </section>
-
-<section class="panel">
- <div class="row"><b>СООБЩЕНИЯ СИСТЕМЫ</b><button id="clearMessages">Очистить</button></div>
- <div id="messages" style="margin-top:8px">
-  <div class="log">SNIPER ULTIMATE GOLD AI 3.0 — запуск после загрузки программного модуля.</div>
- </div>
-</section>
+<section class="panel"><div class="row"><b>СООБЩЕНИЯ СИСТЕМЫ</b><button id="clearMessages">Очистить</button></div><div id="messages" style="margin-top:8px"></div></section>
 <div class="footer">SNIPER ULTIMATE GOLD AI 3.0 · MOEX ISS · HEIKIN ASHI · VIRTUAL ONLY</div>
 </main>
-<section class="panel">
-  <div class="row">    <b>ПАНЕЛЬ AI-АНАЛИТИКА TGLD</b>    <span class="badge" id="goldStatus">ОЖИДАНИЕ ДАННЫХ</span>  </div> <div class="grid" style="margin-top:10px">
-    <div class="metric"><span class=" muted">Тренд 1 мин</span><b id="gold1">—</b></div>
-    <div class="metric"><span class="muted">Тренд 5 мин</span><b id="gold5">—</b></div>
-    <div class="metric"><span class="muted">Тренд 15 мин</span><b id="gold15">—
+<script>
+"use strict";
+(() => {
+const $ = id => document.getElementById(id);
+const DB_NAME = "sniper-ultimate-gold-3";
+const DB_STORE = "app";
+const TF = [{id:"1",label:"1м",minutes:1},{id:"5",label:"5м",minutes:5},{id:"15",label:"15м",minutes:15},{id:"30",label:"30м",minutes:30},{id:"60",label:"1ч",minutes:60},{id:"120",label:"2ч",minutes:120},{id:"240",label:"4ч",minutes:240},{id:"1440",label:"1д",minutes:1440}];
+const DEFAULT_ASSETS = [{ticker:"SBER",board:"TQBR"},{ticker:"GAZP",board:"TQBR"},{ticker:"LKOH",board:"TQBR"},{ticker:"ROSN",board:"TQBR"},{ticker:"NVTK",board:"TQBR"},{ticker:"YDEX",board:"TQBR"},{ticker:"TGLD",board:"TQTF"}];
+const state = {assets:DEFAULT_ASSETS.slice(),asset:"SBER",tf:"5",candles:[],ha:[],accounts:{},trades:[],auto:false,lastAutoKey:{},goldBusy:false,db:null};
+let refreshTimer = null;
+const fmt = n => Number(n).toLocaleString("ru-RU",{minimumFractionDigits:2,maximumFractionDigits:2});
+const log = (msg, bad=false) => {const el=$("messages");const row=document.createElement("div");row.className="log";row.textContent=new Date().toLocaleTimeString("ru-RU")+" · "+msg;el.prepend(row);while(el.children.length>40)el.lastChild.remove();};
+function diagnostic(name,msg,ok=true){const el=$("diagnostics");let row=[...el.children].find(x=>x.dataset.name===name);if(!row){row=document.createElement("div");row.className="log";row.dataset.name=name;el.append(row);}row.textContent=(ok?"✓ ":"⚠ ")+name+": "+msg;row.className="log "+(ok?"green":"yellow");}
+function openDB(){return new Promise((resolve,reject)=>{if(!("indexedDB" in window)){reject(new Error("Браузер не поддерживает IndexedDB"));return;}const req=indexedDB.open(DB_NAME,1);req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains(DB_STORE))req.result.createObjectStore(DB_STORE);};req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error||new Error("Не удалось открыть IndexedDB"));});}
+function dbGet(key){return new Promise((resolve,reject)=>{const tx=state.db.transaction(DB_STORE,"readonly");const req=tx.objectStore(DB_STORE).get(key);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});}
+function dbSet(key,value){return new Promise((resolve,reject)=>{const tx=state.db.transaction(DB_STORE,"readwrite");tx.objectStore(DB_STORE).put(value,key);tx.oncomplete=()=>resolve(true);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error("Транзакция отменена"));});}
+function accountKey(){return state.asset+"_"+state.tf;}
+function getAccount(){const key=accountKey();if(!state.accounts[key])state.accounts[key]={cash:Number($("capital").value)||100000,units:0,entry:0,realized:0};return state.accounts[key];}
+async function persist(){try{await dbSet("state",{assets:state.assets,asset:state.asset,tf:state.tf,accounts:state.accounts,trades:state.trades,lastAutoKey:state.lastAutoKey});$("storageStatus").textContent="INDEXEDDB OK";$("storageStatus").className="badge green";diagnostic("IndexedDB","Состояние сохранено",true);}catch(e){$("storageStatus").textContent="ОШИБКА";$("storageStatus").className="badge red";diagnostic("IndexedDB",e.message,false);log("Ошибка сохранения: "+e.message,true);}}
+async function restoreState(){const saved=await dbGet("state");if(saved&&typeof saved==="object"){if(Array.isArray(saved.assets)&&saved.assets.length)state.assets=saved.assets;if(saved.accounts&&typeof saved.accounts==="object")state.accounts=saved.accounts;if(Array.isArray(saved.trades))state.trades=saved.trades;if(saved.lastAutoKey)state.lastAutoKey=saved.lastAutoKey;if(state.assets.some(a=>a.ticker===saved.asset))state.asset=saved.asset;if(TF.some(t=>t.id===saved.tf))state.tf=saved.tf;}diagnostic("IndexedDB","Хранилище открыто, данные загружены",true);}
+function activeAsset(){return state.assets.find(a=>a.ticker===state.asset)||DEFAULT_ASSETS[0];}
+function renderAssets(){const sel=$("assetSelect");sel.replaceChildren();state.assets.forEach(a=>{const o=document.createElement("option");o.value=a.ticker;o.textContent=a.ticker+" · "+a.board;sel.append(o);});sel.value=state.asset;const grid=$("assetGrid");grid.replaceChildren();state.assets.forEach(a=>{const b=document.createElement("button");b.className=a.ticker===state.asset?"active":"";b.textContent=a.ticker;b.onclick=()=>selectAsset(a.ticker);grid.append(b);});}
+function renderTF(){const el=$("timeframes");el.replaceChildren();TF.forEach(t=>{const b=document.createElement("button");b.textContent=t.label;b.className=t.id===state.tf?"active":"";b.onclick=()=>selectTF(t.id);el.append(b);});}
+function parseRows(json){const cols=json?.candles?.columns||[];const rows=json?.candles?.data||[];const idx=Object.fromEntries(cols.map((c,i)=>[c,i]));return rows.map(r=>({time:r[idx.begin],open:+r[idx.open],close:+r[idx.close],high:+r[idx.high],low:+r[idx.low],volume:+r[idx.volume]||0})).filter(c=>c.time&&[c.open,c.close,c.high,c.low].every(Number.isFinite)).sort((a,b)=>Date.parse(a.time)-Date.parse(b.time));}
+async function fetchMOEX(ticker,board,interval="1",days=25){const now=new Date();const from=new Date(now.getTime()-days*86400000);const base=`https://iss.moex.com/iss/engines/stock/markets/shares/boards/${encodeURIComponent(board)}/securities/${encodeURIComponent(ticker)}/candles.json`;const url=base+"?from="+from.toISOString().slice(0,10)+"&till="+now.toISOString().slice(0,10)+"&interval="+interval+"&start=0&iss.meta=off&iss.only=candles&candles.columns=begin,open,high,low,close,volume";const response=await fetch(url,{headers:{Accept:"application/json"}});if(!response.ok)throw new Error("MOEX ISS HTTP "+response.status);const json=await response.json();const rows=parseRows(json);if(!rows.length)throw new Error("MOEX ISS не вернул свечи для "+ticker+" ("+board+")");return rows;}
+function aggregate(rows,minutes){if(minutes===1)return rows.slice();const bucketMs=minutes*60000;const groups=new Map();for(const c of rows){const t=Date.parse(c.time);const key=Math.floor(t/bucketMs)*bucketMs;let g=groups.get(key);if(!g){g={time:new Date(key).toISOString(),open:c.open,high:c.high,low:c.low,close:c.close,volume:c.volume};groups.set(key,g);}else{g.high=Math.max(g.high,c.high);g.low=Math.min(g.low,c.low);g.close=c.close;g.volume+=c.volume;}}return [...groups.values()].sort((a,b)=>Date.parse(a.time)-Date.parse(b.time));}
+function heikin(rows){let prev=null;return rows.map(c=>{const close=(c.open+c.high+c.low+c.close)/4;const open=prev?(prev.open+prev.close)/2:(c.open+c.close)/2;const h={time:c.time,open,close,high:Math.max(c.high,open,close),low:Math.min(c.low,open,close),volume:c.volume};prev=h;return h;});}
+function currentRows(){const t=TF.find(x=>x.id===state.tf);return state.tf==="1440"?state.candles:aggregate(state.candles,t.minutes);}
+function trend(ha){if(ha.length<2)return "НЕДОСТАТОЧНО ДАННЫХ";const a=ha[ha.length-1],b=ha[ha.length-2];if(a.close>b.close&&a.close>a.open)return "ВОСХОДЯЩИЙ";if(a.close<b.close&&a.close<a.open)return "НИСХОДЯЩИЙ";return "БОКОВОЙ";}
+function draw(){const canvas=$("chart"),ctx=canvas.getContext("2d");const dpr=window.devicePixelRatio||1;const w=Math.max(320,canvas.clientWidth),h=Math.max(220,canvas.clientHeight);canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);const data=state.ha.slice(-90);if(!data.length){ctx.fillStyle="#8da3b7";ctx.fillText("Нет данных для графика",20,30);return;}const min=Math.min(...data.map(x=>x.low)),max=Math.max(...data.map(x=>x.high)),range=max-min||1;const pad={l:12,r:65,t:16,b:22},cw=w-pad.l-pad.r,ch=h-pad.t-pad.b;ctx.strokeStyle="#20364a";ctx.lineWidth=1;for(let i=0;i<5;i++){const y=pad.t+ch*i/4;ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(w-pad.r,y);ctx.stroke();const val=max-range*i/4;ctx.fillStyle="#8da3b7";ctx.font="10px Arial";ctx.fillText(fmt(val),w-pad.r+5,y+3);}const step=cw/data.length,candleW=Math.max(2,step*.58);data.forEach((c,i)=>{const x=pad.l+i*step+step/2;const y=v=>pad.t+(max-v)/range*ch;const up=c.close>=c.open;ctx.strokeStyle=up?"#20d69a":"#ff6478";ctx.fillStyle=ctx.strokeStyle;ctx.beginPath();ctx.moveTo(x,y(c.high));ctx.lineTo(x,y(c.low));ctx.stroke();const top=Math.min(y(c.open),y(c.close)),bh=Math.max(1,Math.abs(y(c.open)-y(c.close)));ctx.fillRect(x-candleW/2,top,candleW,bh);});}
+function renderAccount(){const a=getAccount(),price=state.candles.at(-1)?.close||0;const pos=a.units*price;const floating=a.units*(price-a.entry);$("cash").textContent=fmt(a.cash)+" ₽";$("positionValue").textContent=fmt(pos)+" ₽";$("floating").textContent=fmt(floating)+" ₽";$("floating").className=floating>=0?"green": "red";$("realized").textContent=fmt(a.realized)+" ₽";$("units").textContent=a.units;$("entry").textContent=a.entry?fmt(a.entry)+" ₽":"—";$("tradeCount").textContent=state.trades.filter(x=>x.asset===state.asset&&x.tf===state.tf).length;}
+function renderTrades(){const body=$("tradeRows");body.replaceChildren();const rows=state.trades.slice(-100).reverse();if(!rows.length){const tr=document.createElement("tr");tr.innerHTML='<td colspan="7">Сделок пока нет.</td>';body.append(tr);return;}rows.forEach(x=>{const tr=document.createElement("tr");[new Date(x.time).toLocaleString("ru-RU"),x.asset,x.tf,x.side,fmt(x.price),x.qty,fmt(x.pnl||0)+" ₽"].forEach(v=>{const td=document.createElement("td");td.textContent=v;tr.append(td);});body.append(tr);});}
+function updateSummary(){const c=state.candles.at(-1),p=state.candles.at(-2);if(c){$("price").textContent=fmt(c.close)+" ₽";$("change").textContent=p?fmt((c.close-p.close)/p.close*100)+"%":"—";$("lastTime").textContent=new Date(c.time).toLocaleString("ru-RU");}const t=trend(state.ha);$("haTrend").textContent=t;$("haTrend").className="badge "+(t==="ВОСХОДЯЩИЙ"?"green":t==="НИСХОДЯЩИЙ"?"red":"yellow");$("signalText").textContent="Правило сигнала: направление последних Heikin Ashi свечей. Это технический индикатор, не прогноз.";renderAccount();draw();}
+function trade(side,automatic=false){const price=state.candles.at(-1)?.close;if(!price){log("Сделка отменена: нет актуальной цены.");return;}const a=getAccount();if(side==="BUY"){const qty=Math.floor(a.cash/price);if(qty<1){log("Недостаточно средств для покупки хотя бы 1 лота/единицы.");return;}const cost=qty*price;a.entry=(a.entry*a.units+cost)/(a.units+qty);a.units+=qty;a.cash-=cost;state.trades.push({time:new Date().toISOString(),asset:state.asset,tf:state.tf,side,price,qty,pnl:0,automatic});}else{if(a.units<1){log("Продажа невозможна: открытой позиции нет.");return;}const qty=a.units;const pnl=(price-a.entry)*qty;a.cash+=qty*price;a.realized+=pnl;a.units=0;a.entry=0;state.trades.push({time:new Date().toISOString(),asset:state.asset,tf:state.tf,side,price,qty,pnl,automatic});}renderAccount();renderTrades();persist();log((automatic?"Автосигнал ":"")+side+" "+state.asset+" по "+fmt(price));}
+function maybeAutoTrade(){if(!$("autoEnabled").checked||state.ha.length<3)return;const last=state.ha.at(-1),prev=state.ha.at(-2),key=last.time;if(state.lastAutoKey[accountKey()]===key)return;state.lastAutoKey[accountKey()]=key;if(prev.close<=prev.open&&last.close>last.open)trade("BUY",true);else if(prev.close>=prev.open&&last.close<last.open)trade("SELL",true);persist();}
+async function loadMain(){const asset=activeAsset();$("connection").textContent="ЗАГРУЗКА";$("connection").className="badge yellow";try{const rows=await fetchMOEX(asset.ticker,asset.board,"1",30);state.candles=rows;const t=TF.find(x=>x.id===state.tf);const visible=state.tf==="1440"?await fetchMOEX(asset.ticker,asset.board,"24",365):aggregate(rows,t.minutes);state.ha=heikin(visible);$("connection").textContent="MOEX ISS: OK";$("connection").className="badge green";diagnostic("MOEX ISS",asset.ticker+": получено "+rows.length+" минутных свечей",true);updateSummary();maybeAutoTrade();await persist();}catch(e){$("connection").textContent="ОШИБКА MOEX";$("connection").className="badge red";diagnostic("MOEX ISS",e.message,false);$("signalText").textContent="Не удалось загрузить котировки: "+e.message;log(e.message,true);draw();}}
+async function selectAsset(ticker){state.asset=ticker;renderAssets();await persist();await loadMain();}
+async function selectTF(tf){state.tf=tf;renderTF();await persist();await loadMain();}
+async function analyzeGold(){if(state.goldBusy)return;state.goldBusy=true;$("goldStatus").textContent="АНАЛИЗ…";try{const rows=await fetchMOEX("TGLD","TQTF","1",35);const day=await fetchMOEX("TGLD","TQTF","24",400).catch(()=>[]);for(const t of TF){const data=t.id==="1440"?day:aggregate(rows,t.minutes);const h=heikin(data);const label=trend(h);$("gold"+t.id).textContent=label;$("gold"+t.id).className=label==="ВОСХОДЯЩИЙ"?"green":label==="НИСХОДЯЩИЙ"?"red":"yellow";}const labels=TF.map(t=>$("gold"+t.id).textContent);const bulls=labels.filter(x=>x==="ВОСХОДЯЩИЙ").length,bears=labels.filter(x=>x==="НИСХОДЯЩИЙ").length;$("goldConclusion").textContent="TGLD: восходящих интервалов "+bulls+" из 8, нисходящих "+bears+" из 8. Это сводка трендов, не индивидуальная инвестиционная рекомендация.";$("goldStatus").textContent="ОБНОВЛЕНО";$("goldStatus").className="badge green";diagnostic("TGLD","Анализ по 8 интервалам обновлён",true);}catch(e){$("goldStatus").textContent="НЕТ ДАННЫХ";$("goldStatus").className="badge red";$("goldConclusion").textContent="Не удалось получить данные TGLD: "+e.message;diagnostic("TGLD",e.message,false);}finally{state.goldBusy=false;}}
+function download(name,content,type){const blob=new Blob([content],{type});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+function backup(){const payload={version:3,createdAt:new Date().toISOString(),assets:state.assets,asset:state.asset,tf:state.tf,accounts:state.accounts,trades:state.trades,lastAutoKey:state.lastAutoKey};download("sniper-gold-backup-"+new Date().toISOString().slice(0,10)+".json",JSON.stringify(payload,null,2),"application/json");}
+async function restore(file){const data=JSON.parse(await file.text());if(!data||typeof data!=="object"||!data.accounts||!Array.isArray(data.trades))throw new Error("Файл не похож на резервную копию SNIPER");state.assets=Array.isArray(data.assets)&&data.assets.length?data.assets:DEFAULT_ASSETS.slice();state.accounts=data.accounts;state.trades=data.trades;state.lastAutoKey=data.lastAutoKey||{};state.asset=state.assets.some(a=>a.ticker===data.asset)?data.asset:state.assets[0].ticker;state.tf=TF.some(t=>t.id===data.tf)?data.tf:"5";renderAssets();renderTF();await persist();renderTrades();await loadMain();log("Резервная копия восстановлена.");}
+function initEvents(){$("assetSelect").onchange=e=>selectAsset(e.target.value);$("refresh").onclick=loadMain;$("addTicker").onclick=async()=>{const ticker=$("customTicker").value.trim().toUpperCase().replace(/[^A-Z0-9.-]/g,"");const board=$("customBoard").value;if(!ticker)return;if(state.assets.some(a=>a.ticker===ticker)){await selectAsset(ticker);return;}state.assets.push({ticker,board});state.asset=ticker;$("customTicker").value="";renderAssets();await persist();await loadMain();};$("manualBuy").onclick=()=>trade("BUY");$("manualSell").onclick=()=>trade("SELL");$("autoEnabled").onchange=()=>{state.auto=$("autoEnabled").checked;log("Автоторговля "+(state.auto?"включена":"выключена"));};$("resetAccount").onclick=async()=>{if(!confirm("Сбросить виртуальный счёт текущего актива и интервала? История сделок останется."))return;state.accounts[accountKey()]={cash:Number($("capital").value)||100000,units:0,entry:0,realized:0};renderAccount();await persist();};$("capital").onchange=()=>{const a=getAccount();if(a.units===0&&state.trades.length===0)a.cash=Number($("capital").value)||100000;renderAccount();persist();};$("goldRefresh").onclick=analyzeGold;$("backup").onclick=backup;$("restoreFile").onchange=async e=>{const f=e.target.files[0];if(!f)return;try{await restore(f);}catch(err){alert("Ошибка восстановления: "+err.message);}e.target.value="";};$("exportTrades").onclick=()=>{const header=["time","asset","timeframe","side","price","quantity","pnl"];const lines=[header.join(","),...state.trades.map(t=>[t.time,t.asset,t.tf,t.side,t.price,t.qty,t.pnl||0].join(","))];download("sniper-trades.csv","\\ufeff"+lines.join("\\n"),"text/csv;charset=utf-8");};$("clearMessages").onclick=()=>$("messages").replaceChildren();window.addEventListener("resize",draw);}
+async function init(){initEvents();try{state.db=await openDB();await restoreState();}catch(e){diagnostic("IndexedDB",e.message,false);$("storageStatus").textContent="НЕТ ХРАНИЛИЩА";$("storageStatus").className="badge red";log("Хранилище недоступно: "+e.message,true);}renderAssets();renderTF();renderTrades();await loadMain();await analyzeGold();refreshTimer=setInterval(()=>{loadMain();if(document.visibilityState==="visible")analyzeGold();},60000);}
+document.addEventListener("DOMContentLoaded",init);
+})();
+</script>
+</body>
+</html>
