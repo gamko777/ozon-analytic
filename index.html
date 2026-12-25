@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#050b19">
-<title>SNIPER INTELLIGENCE CORE 5.0</title>
+<title>SNIPER INTELLIGENCE CORE 6.0</title>
 <style>
 :root{--bg:#050b19;--panel:#0b1730;--line:#20477e;--blue:#087cff;--cyan:#00c8ff;--green:#00ed72;--red:#ff234d;--yellow:#ffd34e;--text:#f2f7ff;--muted:#9db3d6}
 *{box-sizing:border-box}
@@ -108,8 +108,6 @@ th{color:#9eb9e3;background:#0c1b35}
 .robots{grid-template-columns:1fr}.intervals{gap:2px}.interval{font-size:9px}
 .chart{height:235px}.votegrid{grid-template-columns:repeat(2,1fr)}
 }
-
-/* Predictive Core */
 .predictive-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding:9px}
 .predictive-metric{background:#071225;border:1px solid #244978;border-radius:10px;padding:10px;min-width:0}
 .predictive-metric small{display:block;color:var(--muted);font-size:10px;line-height:1.35}
@@ -118,7 +116,10 @@ th{color:#9eb9e3;background:#0c1b35}
 .predictive-bar span{display:block;height:100%;width:0;background:var(--green);transition:width .25s}
 .predictive-detail{padding:0 12px 12px;font-size:11px;line-height:1.55;color:#c9d9f2}
 .predictive-up{color:var(--green)}.predictive-down{color:var(--red)}.predictive-wait{color:var(--yellow)}
-
+/* Версия 6.0: отображение состояния источника и возраста котировки */
+.feed-status{padding:8px 12px;font-size:10px;color:var(--muted);border-top:1px solid #173052}
+.feed-status strong{color:var(--cyan)}
+.stale{color:var(--yellow)!important}
 </style>
 </head>
 <body>
@@ -153,6 +154,7 @@ th{color:#9eb9e3;background:#0c1b35}
 <canvas id="chart" class="chart"></canvas>
 <div id="chartTooltip1" class="chart-tooltip"></div>
 </div>
+<div class="feed-status" id="feedStatus">MOEX ISS: ожидание данных</div>
 </section>
 <section class="summary">
 <div class="card signalbox">
@@ -172,18 +174,16 @@ th{color:#9eb9e3;background:#0c1b35}
 <div class="confidence"><div id="confidenceBar"></div></div>
 <div class="hintlist" id="councilReason">Роботы анализируют выбранный интервал независимо.</div>
 </section>
-
 <section class="card" id="predictiveCard">
- <div class="sectionhead">🧠 SNIPER PREDICTIVE CORE <small id="predictiveState">Ожидание истории</small></div>
- <div class="predictive-grid">
-  <div class="predictive-metric"><small>Историческая частота роста</small><strong id="predictUp" class="predictive-up">—</strong><div class="predictive-bar"><span id="predictUpBar"></span></div></div>
-  <div class="predictive-metric"><small>Историческая частота снижения</small><strong id="predictDown" class="predictive-down">—</strong><div class="predictive-bar"><span id="predictDownBar"></span></div></div>
-  <div class="predictive-metric"><small>Направленный сигнал</small><strong id="predictDirection" class="predictive-wait">WAIT</strong></div>
-  <div class="predictive-metric"><small>ATR · средний диапазон</small><strong id="predictAtr">—</strong></div>
- </div>
- <div class="predictive-detail" id="predictReason">Для расчёта ожидается загрузка закрытых свечей.</div>
+<div class="sectionhead">🧠 SNIPER PREDICTIVE CORE <small id="predictiveState">Ожидание истории</small></div>
+<div class="predictive-grid">
+<div class="predictive-metric"><small>Историческая частота роста</small><strong id="predictUp" class="predictive-up">—</strong><div class="predictive-bar"><span id="predictUpBar"></span></div></div>
+<div class="predictive-metric"><small>Историческая частота снижения</small><strong id="predictDown" class="predictive-down">—</strong><div class="predictive-bar"><span id="predictDownBar"></span></div></div>
+<div class="predictive-metric"><small>Направленный сигнал</small><strong id="predictDirection" class="predictive-wait">WAIT</strong></div>
+<div class="predictive-metric"><small>ATR · средний диапазон</small><strong id="predictAtr">—</strong></div>
+</div>
+<div class="predictive-detail" id="predictReason">Для расчёта ожидается загрузка закрытых свечей.</div>
 </section>
-
 <section class="card">
 <div class="sectionhead">🌐 Все таймфреймы <small>8 независимых решений</small></div>
 <div class="tfgrid" id="tfGrid"></div>
@@ -267,6 +267,7 @@ th{color:#9eb9e3;background:#0c1b35}
 </section>
 <section class="card metric"><div class="cap">ОБЩИЙ ВИРТУАЛЬНЫЙ P/L</div><div class="value positive" id="tradePnl">0 ₽</div></section>
 </main>
+
 <main id="scannerview" class="view">
 <section class="card settings">
 <div class="sectionhead">🎯 SNIPER MARKET SCANNER <small>краткосрочные сигналы · MOEX TQBR</small></div>
@@ -294,6 +295,7 @@ th{color:#9eb9e3;background:#0c1b35}
 <div class="hint">Сила сигнала — технический балл модели от 0 до 100, не вероятность прибыли. Для краткосрочного списка учитываются 1м, 5м, 10м, 15м, 30м и 1ч. 4ч и 1д используются как фильтр направления. Слабые и противоречивые ситуации не попадают в рекомендации.</div>
 </section>
 </main>
+
 <main id="journalview" class="view">
 <section class="card"><div class="sectionhead">Журнал сделок <button id="clearJournal">Очистить</button></div><div id="journal"></div></section>
 <section class="card settings"><div class="sectionhead">Статистика</div>
@@ -318,8 +320,16 @@ th{color:#9eb9e3;background:#0c1b35}
 <button id="resetBtn">Сбросить виртуальные счета</button>
 <p class="hint">Сброс удаляет позиции и статистику.</p>
 </section>
+<section class="card settings">
+<div class="sectionhead">Режим данных</div>
+<label>Источник <strong>MOEX ISS · публичный API</strong></label>
+<label>Частота обновления <strong>15 секунд</strong></label>
+<label>Торговля <strong>Только виртуальная</strong></label>
+<div class="hint">Время последней котировки определяется по данным биржи, а не по времени ответа сервера. Доступность и задержка зависят от конкретного метода ISS и прав доступа.</div>
+</section>
 </main>
 </div>
+
 <nav class="bottomnav">
 <button class="active" data-view="home">⌂ Главная</button>
 <button data-view="chartview">▥ График</button>
@@ -343,12 +353,12 @@ const ROBOTS=[
 ["risk","Риск-менеджер","◆",true],
 ["voice","Голосовой помощник","♫",true]
 ];
-const STORE="sniper_intelligence_core_50";
+const STORE="sniper_intelligence_core_60";
 const DEFAULTS={
 ticker:"TGLD",interval:"60",qty:10,auto:false,voice:true,mode:"normal",
 cash:1000000,robots:{},allowed:{},positions:[],journal:[],closed:[],
 processed:{},quotes:{},startBalance:1000000,threshold:50,riskPercent:1,
-scanSelected:"",scanLastRun:0,engineVersion:"v5.1"
+scanSelected:"",scanLastRun:0,engineVersion:"v6.0"
 };
 let state=JSON.parse(JSON.stringify(DEFAULTS));
 ROBOTS.forEach(r=>state.robots[r[0]]=r[3]);
@@ -357,7 +367,10 @@ let marketData={},quoteBusy=false,historyBusy=false,scannerBusy=false;
 let chartHitMaps=new WeakMap(),tableScrollMemory={positions:0,journal:0};
 let lastSpoken={};
 
-function save(){try{localStorage.setItem(STORE,JSON.stringify(state))}catch(e){console.warn(e)}}
+function save(){
+ try{localStorage.setItem(STORE,JSON.stringify(state))}
+ catch(e){console.warn("Не удалось сохранить состояние",e)}
+}
 function load(){
  try{
   const s=JSON.parse(localStorage.getItem(STORE));
@@ -365,12 +378,12 @@ function load(){
    state={...state,...s};
    state.robots={...DEFAULTS.robots,...s.robots};
    state.allowed={...DEFAULTS.allowed,...s.allowed};
-   ["positions","journal","closed"].forEach(k=>{if(!Array.isArray(state[k]))state[k]=[]});
+   ["positions","journal","closed"].forEach(k=>{
+    if(!Array.isArray(state[k]))state[k]=[];
+   });
    if(!state.processed||typeof state.processed!=="object")state.processed={};
    if(!state.quotes||typeof state.quotes!=="object")state.quotes={};
-   /* Сброс только отметок старого движка; баланс и позиции сохраняются. */
-   if(s.engineVersion!=="v5.1")state.processed={};
-   state.engineVersion="v5.1";
+   state.engineVersion="v6.0";
   }
  }catch(e){console.warn("Ошибка загрузки",e)}
 }
@@ -378,7 +391,12 @@ const fmt=(v,d=2)=>Number(v||0).toLocaleString("ru-RU",{minimumFractionDigits:d,
 const money=v=>fmt(v)+" ₽";
 function say(t){
  if(!state.voice||!state.robots.voice||!window.speechSynthesis)return;
- try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang="ru-RU";speechSynthesis.speak(u)}catch(e){}
+ try{
+  speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(t);
+  u.lang="ru-RU";
+  speechSynthesis.speak(u);
+ }catch(e){}
 }
 function setView(id){
  document.querySelectorAll(".view").forEach(x=>x.classList.toggle("active",x.id===id));
@@ -392,44 +410,85 @@ function quoteFor(symbol=state.ticker){
  const q=state.quotes[symbol];
  return q&&Number(q.price)>0&&Date.now()-Number(q.stamp)<=180000?q:null;
 }
-function currentPrice(symbol=state.ticker){return Number(quoteFor(symbol)?.price)||0}
-function candlesFor(symbol=state.ticker,interval=state.interval){return marketData[symbol+"_"+interval]||[]}
+function currentPrice(symbol=state.ticker){
+ return Number(quoteFor(symbol)?.price)||0;
+}
+function candlesFor(symbol=state.ticker,interval=state.interval){
+ return marketData[symbol+"_"+interval]||[];
+}
 function syncTicker(){
- ["tickerSelect","tickerSelect2","tickerSelect3"].forEach(id=>{if($(id))$(id).value=state.ticker});
- $("tickerName").textContent=state.ticker;$("chartTicker").textContent=state.ticker;
+ ["tickerSelect","tickerSelect2","tickerSelect3"].forEach(id=>{
+  if($(id))$(id).value=state.ticker;
+ });
+ $("tickerName").textContent=state.ticker;
+ $("chartTicker").textContent=state.ticker;
  $("chartlabel").textContent=state.ticker+" · Heikin Ashi";
 }
 function selectTicker(raw){
  const symbol=String(raw||"").trim().toUpperCase();
- if(!/^[A-Z0-9._-]{1,20}$/.test(symbol)){alert("Проверь тикер.");syncTicker();return}
+ if(!/^[A-Z0-9._-]{1,20}$/.test(symbol)){
+  alert("Проверь тикер.");
+  syncTicker();
+  return;
+ }
  if(symbol===state.ticker){syncTicker();return}
- state.ticker=symbol;syncTicker();render();save();refresh();
+ state.ticker=symbol;
+ syncTicker();
+ render();
+ save();
+ refresh();
 }
 ["tickerSelect","tickerSelect2","tickerSelect3"].forEach(id=>{
  $(id).onchange=()=>selectTicker($(id).value);
- $(id).onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();selectTicker($(id).value)}};
+ $(id).onkeydown=e=>{
+  if(e.key==="Enter"){
+   e.preventDefault();
+   selectTicker($(id).value);
+  }
+ };
 });
 function makeIntervals(id){
- const el=$(id);if(!el)return;
- el.innerHTML=INTS.map(x=>`<button class="interval ${x[0]===state.interval?"active":""}" data-int="${x[0]}">${x[1]}</button>`).join("");
+ const el=$(id);
+ if(!el)return;
+ el.innerHTML=INTS.map(x=>
+  `<button class="interval ${x[0]===state.interval?"active":""}" data-int="${x[0]}">${x[1]}</button>`
+ ).join("");
  el.querySelectorAll("[data-int]").forEach(b=>b.onclick=()=>{
-  state.interval=b.dataset.int;renderIntervals();render();save();
+  state.interval=b.dataset.int;
+  renderIntervals();
+  render();
+  save();
  });
 }
-function renderIntervals(){makeIntervals("intervals");makeIntervals("intervals2")}
-
-function showError(t){$("errorBox").textContent=t;$("errorBox").classList.add("show")}
-function clearError(){$("errorBox").textContent="";$("errorBox").classList.remove("show")}
+function renderIntervals(){
+ makeIntervals("intervals");
+ makeIntervals("intervals2");
+}
+function showError(t){
+ $("errorBox").textContent=t;
+ $("errorBox").classList.add("show");
+}
+function clearError(){
+ $("errorBox").textContent="";
+ $("errorBox").classList.remove("show");
+}
 function readTable(block){
  if(!block||!Array.isArray(block.data))return [];
  const cols=block.columns||[];
- return block.data.map(r=>{const o={};cols.forEach((c,i)=>o[c]=r[i]);return o});
+ return block.data.map(r=>{
+  const o={};
+  cols.forEach((c,i)=>o[c]=r[i]);
+  return o;
+ });
 }
+
+/* MOEX ISS: общий запрос JSON */
 async function getJSON(url){
  const res=await fetch(url,{cache:"no-store"});
  if(!res.ok)throw Error("HTTP "+res.status);
  return res.json();
 }
+ }
 function dateFromDays(days){return new Date(Date.now()-days*86400000).toISOString().slice(0,10)}
 async function fetchQuote(symbol){
  const urls=[
@@ -528,7 +587,7 @@ async function refreshHistory(){
  finally{historyBusy=false}
 }
 async function refresh(){await Promise.all([refreshQuote(),refreshHistory()])}
- function ha(source){
+function ha(source){
  if(!source?.length)return [];
  const out=[];let po,pc;
  source.forEach((c,i)=>{
@@ -568,11 +627,9 @@ function frameData(symbol,interval,source=null){
  const volumeUp=avg>0&&vol.at(-1)>avg*1.2;
  return {ready:true,src,c,last,prev,close:cl[n-1],e5:e5[n-1],e9:e9[n-1],e13:e13[n-1],e21:e21[n-1],e50:e50[n-1],r,rPrev,up,down,bull,bear,momentum,negative,ret,volumeUp,begin:last.begin,end:last.end};
 }
-
-/* Каждый робот рассчитывает собственный сигнал внутри одного таймфрейма. */
 function robotSignal(key,f){
  if(!f.ready)return {signal:"WAIT",strength:0,reason:f.reason};
- const {r,rPrev,up,down,bull,bear,momentum,negative,ret,volumeUp,e5,e9,e13,e21,e50,close}=f;
+ const {r,rPrev,up,down,bull,bear,momentum,negative,ret,volumeUp,e5,e9,e13,e21,e50}=f;
  let score=0,reason=[];
  switch(key){
   case "signal":
@@ -637,8 +694,6 @@ function closedCandles(source){
 function evaluateFrame(symbol,interval,source=null){
  const f=frameData(symbol,interval,source),robots={};
  ROBOTS.forEach(r=>robots[r[0]]=robotSignal(r[0],f));
- /* Голосовой и риск-модули не входят в голосование.
-    Риск-менеджер — отдельный предохранитель для новых BUY. */
  const active=ROBOTS.filter(r=>!["voice","risk"].includes(r[0])&&state.robots[r[0]]);
  let buy=0,sell=0,wait=0,total=0;
  active.forEach(r=>{
@@ -666,7 +721,6 @@ function allFrameAnalysis(symbol=state.ticker){
 function selectedAnalysis(){
  return evaluateFrame(state.ticker,state.interval,closedCandles(candlesFor(state.ticker,state.interval)));
 }
-
 function pos(symbol=state.ticker,interval=state.interval){
  return state.positions.find(p=>p.ticker===symbol&&String(p.interval)===String(interval));
 }
@@ -703,8 +757,6 @@ function sell(quantity=null,source="Ручная продажа",symbol=state.ti
  if(!automatic)say("Продажа "+symbol+". Результат "+fmt(profit)+" рублей.");
  return true;
 }
-
-/* Диагностика последнего расчёта каждого таймфрейма. */
 let autoDiag={};
 function renderAutoDiagnostics(){
  const el=$("autoDiagnostics");if(!el)return;
@@ -715,7 +767,6 @@ function renderAutoDiagnostics(){
    "% · "+d.reason+"</div>";
  }).join("");
 }
-/* Автоторговля: восемь независимых циклов, по одному закрытому бару на интервал. */
 function autoTrade(){
  if(!state.auto||!state.robots.auto){
   $("autoStatus").textContent=state.auto?"Авто-робот выключен — исполнение остановлено.":"Автоторговля выключена.";
@@ -781,7 +832,7 @@ function autoTrade(){
   "% · "+(executedAny?"есть исполненная сделка":"ожидание условий");
  renderAutoDiagnostics();
 }
- function renderRobots(id){
+function renderRobots(id){
  const el=$(id);if(!el)return;
  const a=selectedAnalysis();
  el.innerHTML=ROBOTS.map(r=>{
@@ -818,8 +869,6 @@ function renderChecks(){
   b.onchange=()=>{state.allowed[b.dataset.allowed]=b.checked;save()};
  });
 }
-
-/* Совет и матрица 64 оценок. */
 function renderCouncil(){
  const a=selectedAnalysis(),v=a;
  $("signal").textContent=a.signal;
@@ -830,13 +879,11 @@ function renderCouncil(){
  $("councilReason").textContent="Интервал: "+a.label+
   " · Роботов в голосовании: "+a.total+
   " · "+a.reason;
-
  $("voteGrid").innerHTML=`
  <div class="vote buyvote">BUY<strong>${v.buy}</strong>Покупка</div>
  <div class="vote sellvote">SELL<strong>${v.sell}</strong>Продажа</div>
  <div class="vote waitvote">WAIT<strong>${v.wait}</strong>Ожидание</div>
  <div class="vote">Согласие<strong>${v.confidence}%</strong>Сила</div>`;
-
  const all=allFrameAnalysis();
  $("tfGrid").innerHTML=all.map(x=>`
  <div class="tfitem ${x.signal==="BUY"?"buytf":x.signal==="SELL"?"selltf":""}" data-tf="${x.interval}">
@@ -848,841 +895,750 @@ function renderCouncil(){
  });
  const ready=all.filter(x=>x.frame.ready).length;
  $("tfSummary").textContent="Готовые интервалы: "+ready+"/8 · "+
-  "BUY: "+all.filter(x=>x.signal==="BUY").length+
-  " · SELL: "+all.filter(x=>x.signal==="SELL").length+
-  " · WAIT: "+all.filter(x=>x.signal==="WAIT").length;
-
- $("matrix").innerHTML='<table><thead><tr><th>ТФ</th>'+
-  ROBOTS.map(r=>`<th>${r[1].replace("Голосовой помощник","Голос")}</th>`).join("")+
-  '<th>Итог</th></tr></thead><tbody>'+
-  all.map(x=>`<tr><td><strong>${x.label}</strong></td>`+
-   ROBOTS.map(r=>{
-    const on=state.robots[r[0]],s=on?x.robots[r[0]].signal:"OFF";
-    const cls=s==="BUY"?"buycell":s==="SELL"?"sellcell":s==="WAIT"?"waitcell":"";
-    return `<td class="${cls}">${s}</td>`;
-   }).join("")+
-   `<td class="${x.signal==="BUY"?"buycell":x.signal==="SELL"?"sellcell":"waitcell"}"><strong>${x.signal}</strong><br>${x.confidence}%</td></tr>`
-  ).join("")+"</tbody></table>";
- }
-
-/* Финансовые расчёты. */
-function pnl(){
- const realized=state.closed.reduce((s,x)=>s+Number(x.pnl||0),0);
- const floating=state.positions.reduce((s,p)=>
-  s+((currentPrice(p.ticker)||p.entry)-p.entry)*p.q,0);
- return realized+floating;
-}
-function equity(){
- return state.cash+state.positions.reduce((s,p)=>
-  s+p.q*(currentPrice(p.ticker)||p.entry),0);
-}
-function renderPositions(){
- const el=$("positions");
- if(!state.positions.length){el.innerHTML='<div class="empty">Открытых позиций нет</div>';return}
- el.innerHTML='<div class="tablewrap"><table><thead><tr><th>Актив</th><th>ТФ</th><th>Кол.</th><th>Вход</th><th>Цена</th><th>P/L</th></tr></thead><tbody>'+
- state.positions.map(p=>{
-  const price=currentPrice(p.ticker)||p.entry,z=(price-p.entry)*p.q;
-  const label=INTS.find(x=>x[0]===String(p.interval))?.[1]||p.interval;
-  return `<tr><td>${p.ticker}</td><td>${label}</td><td>${p.q}</td><td>${fmt(p.entry)}</td><td>${fmt(price)}</td><td class="${z>=0?"positive":"negative"}">${fmt(z)} ₽</td></tr>`;
- }).join("")+"</tbody></table></div>";
-}
-function renderJournal(){
- const el=$("journal");
- if(!state.journal.length){el.innerHTML='<div class="empty">Сделок пока нет</div>';return}
- el.innerHTML='<div class="tablewrap"><table><thead><tr><th>Время</th><th>Актив</th><th>Тип</th><th>ТФ</th><th>Кол.</th><th>Цена</th><th>Источник</th><th>P/L</th></tr></thead><tbody>'+
- state.journal.slice(0,500).map(t=>
- `<tr><td>${new Date(t.time).toLocaleString("ru-RU",{hour:"2-digit",minute:"2-digit",day:"2-digit",month:"2-digit"})}</td><td>${t.ticker}</td><td class="${t.side==="BUY"?"positive":"negative"}">${t.side}</td><td>${INTS.find(x=>x[0]===String(t.interval))?.[1]||t.interval}</td><td>${t.q}</td><td>${fmt(t.price)}</td><td>${t.source}</td><td class="${Number(t.pnl)>=0?"positive":"negative"}">${t.side==="SELL"?fmt(t.pnl)+" ₽":"—"}</td></tr>`
- ).join("")+"</tbody></table></div>";
-}
-function render(){
- const z=pnl(),wins=state.closed.filter(t=>t.pnl>0).length,losses=state.closed.filter(t=>t.pnl<0).length;
- const price=currentPrice(),q=quoteFor();
- $("price").textContent=price?money(price):"— ₽";
- $("chartPrice").textContent=price?money(price):"— ₽";
- $("tradePrice").value=price?money(price):"—";
- $("change").textContent=q?.change>=0?"+"+fmt(q.change)+"%":fmt(q?.change||0)+"%";
- $("change").className=(q?.change||0)>=0?"positive":"negative";
- $("balance").textContent=money(equity());
- $("totalPnl").textContent=(z>=0?"+":"")+money(z);
- $("tradePnl").textContent=(z>=0?"+":"")+money(z);
- $("dayPnl").textContent=(z>=0?"+":"")+money(z);
- $("robotCount").textContent=ROBOTS.filter(r=>state.robots[r[0]]).length+" / 8";
- $("posCount").textContent="Открытых позиций: "+state.positions.length;
- $("closedCount").textContent=state.closed.length;
- $("statClosed").textContent=state.closed.length;
- $("statWins").textContent=wins;
- $("statLosses").textContent=losses;
- $("winrate").textContent=state.closed.length?Math.round(wins/state.closed.length*100)+"%":"0%";
- const gains=state.closed.filter(t=>t.pnl>0).reduce((s,t)=>s+t.pnl,0);
- const lossSum=Math.abs(state.closed.filter(t=>t.pnl<0).reduce((s,t)=>s+t.pnl,0));
- $("profitFactor").textContent=lossSum?fmt(gains/lossSum):gains?"∞":"—";
- $("autoSwitch").classList.toggle("on",state.auto);
- $("voiceSwitch").classList.toggle("on",state.voice);
- $("clock").textContent=new Date().toLocaleTimeString("ru-RU");
- const last=candlesFor(state.ticker,state.interval).at(-1);
- $("lastDate").textContent=last?"Свеча: "+new Date(last.end).toLocaleString("ru-RU"):"Ожидание свечей";
- renderRobots("robotsHome");renderRobots("robotsFull");
- renderCouncil();renderPredictive();renderPositions();renderJournal();renderAutoDiagnostics();
- draw($("chart"));
- if($("chartview").classList.contains("active"))draw($("chart2"));
+  ready+"/8 · активных роботов: "+
+all.filter(x=>x.frame.ready && x.frame.signal!=="WAIT").length;
 }
 
-/* График: маркеры только выбранного инструмента и выбранного ТФ. */
-function attachChartClick(canvas,tooltipId){
- if(!canvas||canvas.dataset.clickBound)return;
- canvas.dataset.clickBound="1";
- canvas.addEventListener("click",event=>{
-  const tip=$(tooltipId),hits=chartHitMaps.get(canvas)||[];
-  const rect=canvas.getBoundingClientRect(),px=event.clientX-rect.left,py=event.clientY-rect.top;
-  let hit=null,best=Infinity;
-  hits.forEach(item=>{const d=Math.hypot(px-item.x,py-item.y);if(d<=20&&d<best){hit=item;best=d}});
-  if(!hit){tip.style.display="none";return}
-  const tr=hit.trade;
-  tip.textContent=(tr.side==="BUY"?"ПОКУПКА":"ПРОДАЖА")+" · "+tr.ticker+
-   "\nЦена: "+fmt(tr.price)+" ₽\nКоличество: "+tr.q+
-   "\nИнтервал: "+(INTS.find(x=>x[0]===String(tr.interval))?.[1]||tr.interval)+
-   "\nВремя: "+new Date(tr.time).toLocaleString("ru-RU")+
-   "\nP/L: "+(tr.side==="SELL"?fmt(tr.pnl)+" ₽":"Открытая позиция")+
-   "\nМодуль: "+tr.source;
-  tip.style.display="block";
-  tip.style.left=Math.max(4,Math.min(canvas.parentElement.clientWidth-tip.offsetWidth-4,px+10))+"px";
-  tip.style.top=Math.max(4,Math.min(canvas.parentElement.clientHeight-tip.offsetHeight-4,py+10))+"px";
- });
-}
-function draw(canvas){
- if(!canvas)return;
- const tooltipId=canvas.id==="chart"?"chartTooltip1":"chartTooltip2";
- attachChartClick(canvas,tooltipId);
- const tip=$(tooltipId);if(tip)tip.style.display="none";
- const rect=canvas.getBoundingClientRect(),d=window.devicePixelRatio||1;
- const w=Math.max(300,rect.width),h=rect.height||260;
- canvas.width=w*d;canvas.height=h*d;
- const c=canvas.getContext("2d");if(!c)return;
- c.setTransform(d,0,0,d,0,0);c.clearRect(0,0,w,h);
- c.fillStyle="#061020";c.fillRect(0,0,w,h);
- const zoom=Number($("zoom")?.value)||1;
- const symbol=state.ticker,interval=String(state.interval);
- const data=ha(candlesFor(symbol,interval)).slice(-Math.max(20,Math.floor(65*zoom)));
- const price=currentPrice(symbol);
- const trades=state.journal.filter(tr=>tr.ticker===symbol&&String(tr.interval)===interval&&Number(tr.price)>0);
- const values=[];
- data.forEach(v=>values.push(v.hl,v.hh));
- trades.forEach(tr=>values.push(Number(tr.price)));
- if(price>0)values.push(price);
- let min,max;
- if(values.length){min=Math.min(...values);max=Math.max(...values);if(max===min){max+=1;min-=1}const pad=(max-min)*.06;min-=pad;max+=pad}
- else{min=0;max=1}
- const l=8,r=55,t=18,b=18,cw=w-l-r,ch=h-t-b;
- const y=v=>t+(max-v)/(max-min)*ch;
- const x=i=>l+(i+.5)*cw/Math.max(1,data.length);
- c.strokeStyle="#162e50";
- for(let j=0;j<5;j++){
-  const yy=t+j*ch/4;c.beginPath();c.moveTo(l,yy);c.lineTo(w-r,yy);c.stroke();
-  c.fillStyle="#9bb5d9";c.font="10px system-ui";
-  c.fillText(fmt(max-j*(max-min)/4,0),w-r+3,yy+3);
- }
- if(data.length){
-  const bw=Math.max(2,Math.min(8,cw/data.length*.65));
-  data.forEach((v,i)=>{
-   const xx=x(i);c.strokeStyle=c.fillStyle=v.color==="green"?"#00e78a":"#ff3155";
-   c.beginPath();c.moveTo(xx,y(v.hh));c.lineTo(xx,y(v.hl));c.stroke();
-   const top=Math.min(y(v.ho),y(v.hc)),bot=Math.max(y(v.ho),y(v.hc));
-   c.fillRect(xx-bw/2,top,bw,Math.max(1,bot-top));
+function renderMatrix(){
+  const root=$("matrix");
+  if(!root) return;
+
+  const intervals=["1m","5m","15m","30m","1h","4h","1d","1w"];
+  const robots=state.robots||[];
+  root.innerHTML="";
+
+  const table=document.createElement("table");
+  table.className="matrix-table";
+
+  const head=document.createElement("thead");
+  const header=document.createElement("tr");
+  const corner=document.createElement("th");
+  corner.textContent="РОБОТ";
+  header.appendChild(corner);
+
+  intervals.forEach(tf=>{
+    const th=document.createElement("th");
+    th.textContent=tf;
+    header.appendChild(th);
   });
- }else{
-  c.fillStyle="#9bb5d9";c.font="13px system-ui";
-  c.fillText(price?"История свечей загружается…":"Ожидание MOEX ISS…",15,35);
- }
- const hitMap=[];
- trades.forEach(tr=>{
-  if(!data.length)return;
-  const tm=new Date(tr.time).getTime();let idx=0,best=Infinity;
-  data.forEach((v,i)=>{
-   const bt=new Date(v.begin).getTime(),et=new Date(v.end).getTime();
-   const dist=tm<bt?bt-tm:tm>et?tm-et:0;
-   if(dist<best){best=dist;idx=i}
-  });
-  const xx=x(idx),yy=y(Number(tr.price)),isBuy=tr.side==="BUY",color=isBuy?"#00ed72":"#ff234d";
-  c.save();c.strokeStyle=color;c.fillStyle=color;c.lineWidth=1.5;
-  const arrowY=isBuy?yy-13:yy+13;
-  c.beginPath();c.moveTo(xx,yy);c.lineTo(xx,arrowY);c.stroke();
-  c.beginPath();
-  if(isBuy){c.moveTo(xx,arrowY-4);c.lineTo(xx-4,arrowY+2);c.lineTo(xx+4,arrowY+2)}
-  else{c.moveTo(xx,arrowY+4);c.lineTo(xx-4,arrowY-2);c.lineTo(xx+4,arrowY-2)}
-  c.closePath();c.fill();
-  const label=isBuy?"BUY":"SELL";c.font="bold 9px system-ui";
-  const lw=c.measureText(label).width+6,lx=Math.max(l,Math.min(w-r-lw,xx-lw/2));
-  const ly=Math.max(t,Math.min(t+ch-10,isBuy?arrowY-15:arrowY+5));
-  c.fillStyle=color;c.fillRect(lx,ly,lw,10);
-  c.fillStyle="#03101a";c.fillText(label,lx+3,ly+8);
-  c.restore();hitMap.push({x:xx,y:yy,trade:tr});
- });
- chartHitMaps.set(canvas,hitMap);
- if(price>0){
-  const yy=Math.max(t+10,Math.min(t+ch-10,y(price)));
-  c.setLineDash([5,4]);c.strokeStyle="#00f49a";c.lineWidth=1.3;
-  c.beginPath();c.moveTo(l,yy);c.lineTo(w-r,yy);c.stroke();c.setLineDash([]);
-  c.fillStyle="#00c981";c.fillRect(w-r,yy-10,r,20);
-  c.fillStyle="#001b16";c.font="bold 10px system-ui";c.fillText(fmt(price),w-r+3,yy+3);
- }
-}
 
-/* Ручная торговля привязана к выбранному таймфрейму. */
-function manualBuy(){
- const q=Math.max(1,Math.floor(Number($("qty").value)||10));
- buy(q,"Ручная покупка",state.ticker,state.interval,false);
-}
-function manualSell(){
- const p=pos();
- if(p)sell(p.q,"Ручная продажа",state.ticker,state.interval,false);
- else alert("На выбранном интервале нет позиции.");
-}
-$("buyBtn").onclick=manualBuy;
-$("buyBtn2").onclick=()=>buy(Number($("qty2").value),"Ручная покупка",state.ticker,state.interval,false);
-$("sellBtn").onclick=manualSell;
-$("sellBtn2").onclick=manualSell;
+  head.appendChild(header);
+  table.appendChild(head);
 
-$("autoSwitch").onclick=()=>{
- state.auto=!state.auto;save();render();
- if(state.auto)say("Автоматическая торговля включена. Восемь интервалов работают независимо.");
-};
-$("voiceSwitch").onclick=()=>{
- state.voice=!state.voice;save();render();
- if(state.voice)say("Голосовой помощник включён");
-};
-$("qty").onchange=()=>{
- state.qty=Math.max(1,Math.floor(Number($("qty").value)||1));
- $("qty2").value=state.qty;save();
-};
-$("qty2").onchange=()=>{
- $("qty").value=$("qty2").value;
- state.qty=Math.max(1,Math.floor(Number($("qty2").value)||1));save();
-};
-$("mode").onchange=()=>{state.mode=$("mode").value;save()};
-$("threshold").oninput=()=>{
- $("thresholdLabel").textContent=$("threshold").value+"%";
- state.threshold=Number($("threshold").value);save();
-};
-$("riskPercent").onchange=()=>{state.riskPercent=Number($("riskPercent").value)||1;save()};
-$("zoom").onchange=()=>{draw($("chart"));draw($("chart2"))};
- /* SNIPER MARKET SCANNER 5.0 */
+  const body=document.createElement("tbody");
 
-/* Получение полного списка акций TQBR и рыночных показателей. */
-async function fetchShareUniverse(){
- const all=[];let start=0;
- for(let page=0;page<8;page++){
-  const url=`https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQBR/securities.json?start=${start}&limit=500&iss.meta=off&iss.only=securities,marketdata&securities.columns=SECID,SHORTNAME&marketdata.columns=SECID,LAST,PREVPRICE,VALTODAY,NUMTRADES`;
-  const j=await getJSON(url),sec=readTable(j.securities),md=readTable(j.marketdata);
-  if(!sec.length)break;
-  const quotes=new Map(md.map(x=>[String(x.SECID).toUpperCase(),x]));
-  sec.forEach(x=>{
-   const symbol=String(x.SECID||"").toUpperCase(),q=quotes.get(symbol);
-   if(/^[A-Z0-9._-]{1,20}$/.test(symbol))all.push({
-    symbol,name:String(x.SHORTNAME||symbol),
-    price:Number(q?.LAST)||Number(q?.PREVPRICE)||0,
-    valueToday:Number(q?.VALTODAY)||0,
-    trades:Number(q?.NUMTRADES)||0
-   });
-  });
-  if(sec.length<500)break;
-  start+=sec.length;
- }
- const unique=new Map();
- all.forEach(x=>unique.set(x.symbol,x));
- return [...unique.values()];
-}
+  robots.forEach(robot=>{
+    const tr=document.createElement("tr");
+    const name=document.createElement("th");
+    name.textContent=robot.name;
+    tr.appendChild(name);
 
-/* Анализ рынка на восьми интервалах. */
-async function scanMarket(){
- if(scannerBusy)return;
- scannerBusy=true;
- const btn=$("scanBtn");
- btn.disabled=true;
- btn.textContent="Сканирование…";
+    intervals.forEach(tf=>{
+      const td=document.createElement("td");
+      const result=evaluateFrame(robot,tf);
+      const signal=result.signal||"WAIT";
 
- $("scannerResults").innerHTML='<div class="empty">Получение списка инструментов MOEX…</div>';
- $("scanProgress").style.width="0%";
- $("scanChecked").textContent="0";
- $("scanFound").textContent="0";
-
- try{
-  const universe=await fetchShareUniverse();
-  const limit=Math.max(10,Math.min(60,Number($("scanUniverseLimit").value)||40));
-
-  const candidates=universe
-   .filter(x=>x.price>0&&x.valueToday>0&&x.trades>0)
-   .sort((a,b)=>b.valueToday-a.valueToday)
-   .slice(0,limit);
-
-  if(!candidates.length)
-   throw Error("MOEX ISS не вернул ликвидные акции TQBR.");
-
-  const results=[];
-  let cursor=0,done=0;
-
-  const minAgree=Number($("scanMinAgree").value)||5;
-  const mode=$("scanMode").value;
-  const shortTF=["1","5","10","15","30","60"];
-
-  async function worker(){
-   while(cursor<candidates.length){
-    const item=candidates[cursor++];
-
-    try{
-     const pack=await fetchAllIntervals(item.symbol);
-     const byTF={};
-
-     INTS.forEach(tf=>{
-      byTF[tf[0]]=evaluateFrame(
-       item.symbol,
-       tf[0],
-       closedCandles(pack.candles[tf[0]]||[])
+      td.className="matrix-cell "+(
+        signal==="BUY"?"buy":
+        signal==="SELL"?"sell":"neutral"
       );
-     });
 
-     const short=shortTF
-      .map(tf=>byTF[tf])
-      .filter(x=>x&&x.frame?.ready);
+      td.textContent=signal==="BUY"?"▲":
+        signal==="SELL"?"▼":"—";
 
-     const long=[byTF["240"],byTF["24"]]
-      .filter(x=>x&&x.frame?.ready);
+      td.title=robot.name+" / "+tf+" / "+signal;
+      tr.appendChild(td);
+    });
 
-     if(short.length>=4){
-      const buys=short.filter(x=>x.signal==="BUY").length;
-      const sells=short.filter(x=>x.signal==="SELL").length;
-      const waits=short.length-buys-sells;
+    body.appendChild(tr);
+  });
 
-      const side=buys>sells?"BUY":
-       sells>buys?"SELL":"WAIT";
-
-      const agree=Math.max(buys,sells);
-
-      const directional=short.filter(x=>x.signal===side);
-
-      const raw=directional.length?
-       directional.reduce((n,x)=>n+x.confidence,0)/directional.length:0;
-
-      const agreement=Math.round(agree/short.length*100);
-      const avgStrength=Math.round(raw*.55+agreement*.45);
-
-      const longBuy=long.filter(x=>x.signal==="BUY").length;
-      const longSell=long.filter(x=>x.signal==="SELL").length;
-
-      const trendConflict=
-       (side==="BUY"&&longSell>longBuy)||
-       (side==="SELL"&&longBuy>longSell);
-
-      const liq=Math.max(0,Math.min(100,
-       Math.round(Math.log10(Math.max(1,item.valueToday))/8*100)
-      ));
-
-      const score=Math.max(0,Math.min(100,
-       Math.round(avgStrength*.82+liq*.18-(trendConflict?12:0))
-      ));
-
-      /* Исправлено: минимальное согласие не снижается режимом. */
-      const required=mode==="conservative"?
-       Math.max(minAgree,5):
-       mode==="aggressive"?
-       Math.max(minAgree,3):
-       minAgree;
-
-      const valid=
-       side!=="WAIT"&&
-       agree>=required&&
-       score>=(mode==="conservative"?78:
-       mode==="aggressive"?62:70)&&
-       !trendConflict;
-
-      const lead=short.find(x=>x.signal===side)?.frame;
-
-      if(valid){
-       results.push({
-        ...item,
-        side,
-        score,
-        agreement,
-        buys,
-        sells,
-        waits,
-        trendConflict,
-        price:item.price,
-        atr:lead?.ready?predictiveScore(lead.src)?.atr||0:0,
-        support:lead?.ready?
-         Math.min(...lead.src.slice(-20).map(c=>c.low)):0,
-        resistance:lead?.ready?
-         Math.max(...lead.src.slice(-20).map(c=>c.high)):0,
-        shortCount:short.length,
-        longBuy,
-        longSell,
-        timeframes:short.map(x=>({
-         label:x.label,
-         signal:x.signal,
-         confidence:x.confidence
-        })),
-        reason:side==="BUY"?
-         "Большинство краткосрочных интервалов поддерживает рост":
-         "Большинство краткосрочных интервалов поддерживает снижение"
-       });
-      }
-     }
-    }catch(err){
-     /* Ошибка отдельного тикера не останавливает сканирование. */
-    }
-
-    done++;
-
-    $("scanProgress").style.width=
-     Math.round(done/candidates.length*100)+"%";
-
-    $("scanChecked").textContent=String(done);
-
-    $("scanStatus").textContent=
-     "Проверено "+done+" из "+candidates.length+
-     " · в списке MOEX: "+universe.length;
-   }
-  }
-
-  await Promise.all(Array.from({length:4},worker));
-
-  results.sort((a,b)=>b.score-a.score);
-
-  const list=results.slice(0,10);
-
-  $("scanFound").textContent=String(results.length);
-
-  $("scannerResults").innerHTML=list.length?
-   list.map((x,i)=>`
-   <article class="scanitem">
-    <div class="scanitemhead">
-     <strong>${i+1}. ${x.symbol} · ${x.name}</strong>
-     <strong class="${x.side==="BUY"?"positive":"negative"}">
-      ${x.side} · ${x.score}/100
-     </strong>
-    </div>
-
-    <div class="scanreason">
-     ${fmt(x.price)} ₽ · согласие ${x.agreement}%
-     · BUY ${x.buys} / SELL ${x.sells} / WAIT ${x.waits}
-    </div>
-
-    <div class="scanreason">
-     ТФ: ${x.timeframes.map(t=>t.label+" "+t.signal).join(" · ")}
-    </div>
-
-    <div class="scanreason">${x.reason}</div>
-
-    <div class="scanreason">
-     Поддержка: ${x.support?fmt(x.support):"—"} ₽
-     · Сопротивление: ${x.resistance?fmt(x.resistance):"—"} ₽
-     · Оборот: ${fmt(x.valueToday,0)} ₽
-    </div>
-
-    <button data-use="${x.symbol}">
-     Открыть график и анализ
-    </button>
-   </article>
-   `).join(""):
-   '<div class="empty">Сильных подтверждённых сигналов сейчас нет. Это нормальный результат сканирования.</div>';
-
-  $("scannerResults")
-   .querySelectorAll("[data-use]")
-   .forEach(b=>b.onclick=()=>{
-    selectTicker(b.dataset.use);
-    setView("home");
-   });
-
-  $("scanUpdated").textContent=
-   new Date().toLocaleTimeString("ru-RU");
-
-  $("scanStatus").textContent=
-   "Готово: подробно проверено "+candidates.length+
-   " из "+universe.length+
-   " инструментов. Сильных кандидатов: "+results.length+".";
-
- }catch(e){
-  $("scanStatus").textContent="Ошибка сканирования: "+e.message;
- }
- finally{
-  btn.disabled=false;
-  btn.textContent="▶ Повторить сканирование";
-  scannerBusy=false;
- }
-}
-
-$("scanBtn").onclick=scanMarket;
-
-/* Исторический тестер без использования будущих свечей. */
-$("backtestBtn").onclick=()=>{
- const interval=$("testInterval").value;
- const source=candlesFor(state.ticker,interval);
-
- if(source.length<40){
-  $("backtestResults").textContent="Недостаточно свечей для теста.";
-  return;
- }
-
- let holding=false,entry=0,trades=0,wins=0,total=0,peak=0,maxDD=0;
- const qty=Math.max(1,Number(state.qty)||10);
-
- for(let i=26;i<source.length;i++){
-  const history=source.slice(0,i);
-  const a=evaluateFrame(state.ticker,interval,history);
-  const price=history.at(-1).close;
-
-  if(!holding&&a.signal==="BUY"&&a.confidence>=state.threshold){
-   holding=true;
-   entry=price;
-  }else if(holding&&a.signal==="SELL"&&a.confidence>=state.threshold){
-   const p=(price-entry)*qty;
-   total+=p;
-   trades++;
-   if(p>0)wins++;
-   holding=false;
-   peak=Math.max(peak,total);
-   maxDD=Math.max(maxDD,peak-total);
-  }
- }
-
- if(holding){
-  const p=(source.at(-1).close-entry)*qty;
-  total+=p;
-  trades++;
-  if(p>0)wins++;
- }
-
- $("backtestResults").textContent=
- "Интервал: "+(INTS.find(x=>x[0]===interval)?.[1]||interval)+
- " · Свечей: "+source.length+
- " · Сделок: "+trades+
- " · Прибыльных: "+wins+
- " · Win rate: "+(trades?Math.round(wins/trades*100):0)+
- "% · P/L: "+fmt(total)+
- " ₽ · Макс. просадка: "+fmt(maxDD)+" ₽";
-};
-
-/* Очистка и сброс. */
-$("clearJournal").onclick=()=>{
- if(confirm("Очистить журнал сделок?")){
-  state.journal=[];
-  save();
-  render();
- }
-};
-
-$("resetBtn").onclick=()=>{
- if(confirm("Сбросить виртуальные счета и статистику?")){
-  const start=Math.max(1000,Number($("startBalance").value)||1000000);
-  state.cash=start;
-  state.startBalance=start;
-  state.positions=[];
-  state.journal=[];
-  state.closed=[];
-  state.processed={};
-  save();
-  render();
- }
-};
-
-/* ================= SNIPER PREDICTIVE CORE =================
-   Score = technical directional score, not probability.
-   Up/down percentages = smoothed historical frequencies.
-=========================================================== */
-
-function predictiveScore(source){
- if(!Array.isArray(source)||source.length<55)return null;
-
- const c=source.slice(-220);
- const cl=c.map(x=>Number(x.close));
- const n=cl.length;
-
- if(cl.some(x=>!Number.isFinite(x))||
-    !Number.isFinite(cl[n-1]))return null;
-
- const last=c[n-1],prev=c[n-2];
-
- const e9=ema(cl,9);
- const e21=ema(cl,21);
- const e50=ema(cl,50);
- const rv=rsi(cl);
-
- const macd12=ema(cl,12);
- const macd26=ema(cl,26);
-
- const macdLine=macd12.map((v,i)=>v-macd26[i]);
- const signalLine=ema(macdLine,9);
-
- const hist=macdLine[n-1]-signalLine[n-1];
- const histPrev=macdLine[n-2]-signalLine[n-2];
-
- let tr=0,count=0;
-
- for(let i=Math.max(1,n-14);i<n;i++){
-  tr+=Math.max(
-   Number(c[i].high)-Number(c[i].low),
-   Math.abs(Number(c[i].high)-cl[i-1]),
-   Math.abs(Number(c[i].low)-cl[i-1])
-  );
-  count++;
- }
-
- const atr=count?tr/count:0;
-
- const vols=c.slice(-11,-1).map(x=>Number(x.volume)||0);
- const avgVol=vols.length?
-  vols.reduce((a,b)=>a+b,0)/vols.length:0;
-
- const volumeConfirm=avgVol>0&&
-  (Number(last.volume)||0)>avgVol*1.15;
-
- const range=c.slice(-21,-1);
- const hi=Math.max(...range.map(x=>Number(x.high)));
- const lo=Math.min(...range.map(x=>Number(x.low)));
-
- let score=0;
- const why=[];
-
- if(e9[n-1]>e21[n-1]){
-  score+=14;
-  why.push("EMA 9 выше EMA 21");
- }else{
-  score-=14;
-  why.push("EMA 9 ниже EMA 21");
- }
-
- if(e21[n-1]>e50[n-1]){
-  score+=15;
-  why.push("средний тренд вверх");
- }else{
-  score-=15;
-  why.push("средний тренд вниз");
- }
-
- if(hist>0){
-  score+=12;
-  why.push("MACD положительный");
- }else{
-  score-=12;
-  why.push("MACD отрицательный");
- }
-
- if(hist>histPrev)score+=7;
- else if(hist<histPrev)score-=7;
-
- if(rv>52&&rv<70){
-  score+=8;
-  why.push("RSI поддерживает рост");
- }else if(rv<48&&rv>30){
-  score-=8;
-  why.push("RSI поддерживает снижение");
- }
-
- if(rv>=75){
-  score-=9;
-  why.push("RSI в зоне перекупленности");
- }
-
- if(rv<=25){
-  score+=9;
-  why.push("RSI в зоне перепроданности");
- }
-
- if(Number(last.close)>Number(prev.close))score+=7;
- else if(Number(last.close)<Number(prev.close))score-=7;
-
- if(volumeConfirm){
-  score+=Math.sign(score)*6;
-  why.push("объём выше среднего");
- }
-
- if(Number(last.close)>hi){
-  score+=10;
-  why.push("цена выше локального максимума");
- }
-
- if(Number(last.close)<lo){
-  score-=10;
-  why.push("цена ниже локального минимума");
- }
-
- return {
-  score:Math.max(-100,Math.min(100,score)),
-  atr,
-  support:lo,
-  resistance:hi,
-  reason:why.join(" · ")
- };
-}
-
-function predictiveAnalysis(source){
- const closed=closedCandles(source);
-
- if(closed.length<70)
-  return {ready:false,reason:"Нужно минимум 70 закрытых свечей. Сейчас: "+closed.length+"."};
-
- const current=predictiveScore(closed);
-
- if(!current)
-  return {ready:false,reason:"Данные свечей неполные или некорректные."};
-
- const samples=[];
- const start=Math.max(55,closed.length-181);
-
- for(let i=start;i<closed.length;i++){
-  const past=predictiveScore(closed.slice(0,i));
-
-  if(!past||Math.abs(past.score)<10)continue;
-
-  const before=Number(closed[i-1].close);
-  const after=Number(closed[i].close);
-
-  if(!(before>0&&after>0))continue;
-
-  samples.push({score:past.score,up:after>before});
- }
-
- const sameSide=samples.filter(
-  x=>Math.sign(x.score)===Math.sign(current.score)
- );
-
- const closeMatches=sameSide.filter(
-  x=>Math.abs(Math.abs(x.score)-Math.abs(current.score))<=28
- );
-
- const used=closeMatches.length>=8?closeMatches:sameSide;
- const upCount=used.filter(x=>x.up).length;
-
- const pUp=used.length>=8?
-  Math.round((upCount+1)/(used.length+2)*100):null;
-
- const pDown=pUp===null?null:100-pUp;
-
- const direction=current.score>=18?"BUY":
-  current.score<=-18?"SELL":"WAIT";
-
- return {
-  ready:true,
-  direction,
-  score:current.score,
-  atr:current.atr,
-  pUp,
-  pDown,
-  samples:used.length,
-  support:current.support,
-  resistance:current.resistance,
-  reason:current.reason+
-   (used.length<8?
-   " · недостаточно похожих исторических случаев":
-   " · исторических аналогов: "+used.length)
- };
+  table.appendChild(body);
+  root.appendChild(table);
 }
 
 function renderPredictive(){
- if(!$("predictiveCard"))return;
+  const result=robotSignal(state.candles||[]);
+  const signal=$("predictSignal");
+  const confidence=$("predictConfidence");
+  const details=$("predictDetails");
 
- const p=predictiveAnalysis(
-  candlesFor(state.ticker,state.interval)
- );
-
- if(!p.ready){
-  $("predictiveState").textContent="Недостаточно данных";
-  $("predictUp").textContent="—";
-  $("predictDown").textContent="—";
-  $("predictUpBar").style.width="0%";
-  $("predictDownBar").style.width="0%";
-  $("predictDirection").textContent="WAIT";
-  $("predictDirection").className="predictive-wait";
-  $("predictAtr").textContent="—";
-  $("predictReason").textContent=p.reason;
-  return;
- }
-
- const tf=INTS.find(
-  x=>String(x[0])===String(state.interval)
- )?.[1]||state.interval;
-
- $("predictiveState").textContent=tf+" · выборка "+p.samples;
-
- $("predictUp").textContent=p.pUp===null?"нет выборки":p.pUp+"%";
- $("predictDown").textContent=p.pDown===null?"нет выборки":p.pDown+"%";
-
- $("predictUpBar").style.width=(p.pUp===null?0:p.pUp)+"%";
- $("predictDownBar").style.width=(p.pDown===null?0:p.pDown)+"%";
-
- $("predictDirection").textContent=
-  p.direction+" · "+(p.score>0?"+":"")+p.score;
-
- $("predictDirection").className=
-  p.direction==="BUY"?"predictive-up":
-  p.direction==="SELL"?"predictive-down":"predictive-wait";
-
- $("predictAtr").textContent=fmt(p.atr,3)+" ₽";
-
- $("predictReason").textContent=
-  p.reason+
-  " · Поддержка: "+fmt(p.support)+
-  " ₽ · Сопротивление: "+fmt(p.resistance)+
-  " ₽. Проценты — частоты прошлых аналогичных сигналов, а не гарантия будущего движения.";
-}
-
-/* Запуск приложения. */
-function init(){
- load();
-
- state.qty=Math.max(1,Math.floor(Number(state.qty)||10));
-
- $("qty").value=$("qty2").value=state.qty;
- $("mode").value=state.mode||"normal";
- $("startBalance").value=state.startBalance||1000000;
- $("riskPercent").value=state.riskPercent||1;
- $("threshold").value=state.threshold||70;
- $("thresholdLabel").textContent=$("threshold").value+"%";
-
- syncTicker();
- renderIntervals();
- renderChecks();
- render();
-
- refresh();
-
- /* Котировка — раз в секунду; история — раз в минуту. */
- setInterval(()=>{
-  if(!document.hidden)refreshQuote();
- },1000);
-
- setInterval(()=>{
-  if(!document.hidden)refreshHistory();
- },60000);
-
- setInterval(()=>
-  $("clock").textContent=new Date().toLocaleTimeString("ru-RU"),
-  1000
- );
-
- window.addEventListener("resize",()=>{
-  draw($("chart"));
-  draw($("chart2"));
- });
-
- document.addEventListener("visibilitychange",()=>{
-  if(!document.hidden){
-   refreshQuote();
-   refreshHistory();
+  if(signal){
+    signal.textContent=result.signal;
+    signal.className="signal-value "+result.signal.toLowerCase();
   }
- });
 
- window.addEventListener("online",()=>{
-  refreshQuote();
-  refreshHistory();
- });
+  if(confidence){
+    confidence.textContent=Number(result.confidence||0).toFixed(1)+"%";
+  }
 
- window.addEventListener("offline",()=>{
-  $("conn").textContent="● MOEX: нет связи";
-  $("conn").style.color="var(--red)";
- });
+  if(details){
+    details.textContent=result.reason||"Недостаточно данных";
+  }
+
+  const price=$("predictPrice");
+  if(price){
+    price.textContent=fmtPrice(state.quote?.price||0);
+  }
+
+  const updated=$("predictUpdated");
+  if(updated){
+    updated.textContent=new Date().toLocaleTimeString("ru-RU");
+  }
 }
 
-init();
+function renderScanner(){
+  const root=$("scannerResults");
+  if(!root) return;
+
+  const intervals=["1m","5m","15m","30m","1h","4h","1d","1w"];
+  const robots=state.robots||[];
+  const results=[];
+
+  robots.forEach(robot=>{
+    intervals.forEach(tf=>{
+      const frame=evaluateFrame(robot,tf);
+      if(frame.ready && frame.signal!=="WAIT"){
+        results.push({
+          robot:robot.name,
+          tf,
+          signal:frame.signal,
+          confidence:frame.confidence||0,
+          reason:frame.reason||""
+        });
+      }
+    });
+  });
+
+  results.sort((a,b)=>b.confidence-a.confidence);
+
+  if(!results.length){
+    root.innerHTML='<div class="empty-state">Сигналы пока не обнаружены. Ожидание данных.</div>';
+    return;
+  }
+
+  root.innerHTML=results.map(item=>`
+    <div class="scanner-row">
+      <div>
+        <strong>${escapeHTML(item.robot)}</strong>
+        <span class="muted">${escapeHTML(item.tf)}</span>
+      </div>
+      <div class="${item.signal==="BUY"?"positive":"negative"}">
+        ${item.signal==="BUY"?"ПОКУПКА":"ПРОДАЖА"}
+      </div>
+      <div>${Number(item.confidence).toFixed(1)}%</div>
+      <div class="muted">${escapeHTML(item.reason)}</div>
+    </div>
+  `).join("");
+}
+
+function renderJournal(){
+  const root=$("journalRows");
+  if(!root) return;
+
+  const entries=state.journal||[];
+
+  if(!entries.length){
+    root.innerHTML='<div class="empty-state">Записей пока нет.</div>';
+    return;
+  }
+
+  root.innerHTML=entries.slice().reverse().map(entry=>`
+    <div class="journal-row">
+      <div class="journal-time">
+        ${new Date(entry.time).toLocaleString("ru-RU")}
+      </div>
+      <div>
+        <strong>${escapeHTML(entry.type||"Событие")}</strong>
+        <span>${escapeHTML(entry.message||"")}</span>
+      </div>
+      <div class="${entry.profit>=0?"positive":"negative"}">
+        ${entry.profit==null?"—":fmtMoney(entry.profit)}
+      </div>
+    </div>
+  `).join("");
+}
+
+function addJournal(type,message,profit=null){
+  state.journal=state.journal||[];
+
+  state.journal.push({
+    time:Date.now(),
+    type,
+    message,
+    profit
+  });
+
+  if(state.journal.length>500){
+    state.journal=state.journal.slice(-500);
+  }
+
+  saveState();
+  renderJournal();
+}
+
+function renderTrade(){
+  const balance=$("tradeBalance");
+  const equity=$("tradeEquity");
+  const openCount=$("openPositions");
+  const history=$("tradeHistory");
+
+  if(balance) balance.textContent=fmtMoney(state.balance);
+
+  const positions=state.positions||[];
+  const quote=Number(state.quote?.price||0);
+
+  const floating=positions.reduce((sum,p)=>{
+    const direction=p.side==="BUY"?1:-1;
+    return sum+(quote-p.entry)*p.quantity*direction;
+  },0);
+
+  if(equity) equity.textContent=fmtMoney(state.balance+floating);
+  if(openCount) openCount.textContent=String(positions.length);
+
+  if(history){
+    if(!positions.length){
+      history.innerHTML='<div class="empty-state">Открытых позиций нет.</div>';
+    }else{
+      history.innerHTML=positions.map((p,index)=>`
+        <div class="trade-row">
+          <div>
+            <strong>${escapeHTML(p.side)}</strong>
+            <span>${Number(p.quantity).toFixed(4)} лот.</span>
+          </div>
+          <div>
+            Вход: ${fmtPrice(p.entry)}
+          </div>
+          <div>
+            Текущая цена: ${fmtPrice(quote)}
+          </div>
+          <div>
+            <button data-close-position="${index}" class="small-button">
+              Закрыть
+            </button>
+          </div>
+        </div>
+      `).join("");
+    }
+  }
+}
+
+function closePosition(index){
+  const positions=state.positions||[];
+  const position=positions[index];
+
+  if(!position) return;
+
+  const price=Number(state.quote?.price||position.entry);
+  const direction=position.side==="BUY"?1:-1;
+  const profit=(price-position.entry)*position.quantity*direction;
+
+  state.balance+=profit;
+  positions.splice(index,1);
+
+  addJournal(
+    "Закрытие позиции",
+    position.side+" · "+fmtPrice(price),
+    profit
+  );
+
+  saveState();
+  renderTrade();
+  renderDashboard();
+}
+
+function openPosition(side,quantity){
+  const price=Number(state.quote?.price||0);
+  const qty=Number(quantity);
+
+  if(!Number.isFinite(price)||price<=0){
+    alert("Нет актуальной цены для открытия позиции.");
+    return;
+  }
+
+  if(!Number.isFinite(qty)||qty<=0){
+    alert("Укажите корректный объём.");
+    return;
+  }
+
+  const required=price*qty;
+
+  if(required>state.balance){
+    alert("Недостаточно виртуальных средств.");
+    return;
+  }
+
+  state.positions=state.positions||[];
+
+  state.positions.push({
+    side,
+    quantity:qty,
+    entry:price,
+    time:Date.now()
+  });
+
+  addJournal(
+    "Открытие позиции",
+    side+" · объём "+qty+" · цена "+fmtPrice(price)
+  );
+
+  saveState();
+  renderTrade();
+}
+
+function runBacktest(){
+  const candles=state.candles||[];
+  const output=$("backtestResults");
+
+  if(!output) return;
+
+  if(candles.length<30){
+    output.textContent="Недостаточно исторических свечей для тестирования.";
+    return;
+  }
+
+  let balance=1000000;
+  let position=null;
+  let wins=0;
+  let losses=0;
+  let trades=0;
+
+  const feeRate=0.0005;
+
+  for(let i=25;i<candles.length;i++){
+    const sample=candles.slice(0,i+1);
+    const signal=robotSignal(sample);
+    const price=Number(candles[i].close);
+
+    if(!Number.isFinite(price)||price<=0) continue;
+
+    if(!position && signal.signal==="BUY"){
+      const quantity=(balance*0.1)/price;
+      const fee=quantity*price*feeRate;
+
+      if(quantity>0 && balance>fee){
+        position={
+          entry:price,
+          quantity
+        };
+        balance-=fee;
+        trades++;
+      }
+    }else if(position && signal.signal==="SELL"){
+      const gross=(price-position.entry)*position.quantity;
+      const fee=price*position.quantity*feeRate;
+      const net=gross-fee;
+
+      balance+=net;
+
+      if(net>=0) wins++;
+      else losses++;
+
+      position=null;
+    }
+  }
+
+  if(position){
+    const last=Number(candles[candles.length-1].close);
+    const gross=(last-position.entry)*position.quantity;
+    balance+=gross;
+  }
+
+  const total=balance-1000000;
+  const winRate=trades?(wins/(wins+losses||1))*100:0;
+
+  output.innerHTML=`
+    <div class="backtest-grid">
+      <div>
+        <span>Итоговый баланс</span>
+        <strong>${fmtMoney(balance)}</strong>
+      </div>
+      <div>
+        <span>Результат</span>
+        <strong class="${total>=0?"positive":"negative"}">
+          ${fmtMoney(total)}
+        </strong>
+      </div>
+      <div>
+        <span>Сделок</span>
+        <strong>${trades}</strong>
+      </div>
+      <div>
+        <span>Доля прибыльных</span>
+        <strong>${winRate.toFixed(1)}%</strong>
+      </div>
+    </div>
+    <p class="muted">
+      Упрощённое историческое моделирование. Комиссии и проскальзывание
+      учтены не полностью. Результат не является прогнозом доходности.
+    </p>
+  `;
+
+  addJournal(
+    "Бэктест",
+    "Сделок: "+trades+" · итог: "+fmtMoney(total),
+    total
+  );
+}
+
+function renderDashboard(){
+  const quote=state.quote||{};
+  const price=$("currentPrice");
+  const change=$("priceChange");
+  const balance=$("mainBalance");
+  const signal=$("mainSignal");
+
+  if(price) price.textContent=fmtPrice(quote.price||0);
+
+  if(change){
+    const value=Number(quote.change||0);
+    change.textContent=(value>=0?"+":"")+value.toFixed(2)+"%";
+    change.className=value>=0?"positive":"negative";
+  }
+
+  if(balance) balance.textContent=fmtMoney(state.balance);
+
+  if(signal){
+    const result=robotSignal(state.candles||[]);
+    signal.textContent=result.signal;
+    signal.className="signal-value "+result.signal.toLowerCase();
+  }
+
+  renderMatrix();
+  renderPredictive();
+  renderTrade();
+}
+
+function renderAll(){
+  renderDashboard();
+  renderRobots();
+  renderChecks();
+  renderCouncil();
+  renderScanner();
+  renderJournal();
+}
+
+function switchTab(tab){
+  document.querySelectorAll(".tab-content").forEach(el=>{
+    el.classList.toggle("active",el.id==="tab-"+tab);
+  });
+
+  document.querySelectorAll("[data-tab]").forEach(el=>{
+    el.classList.toggle("active",el.dataset.tab===tab);
+  });
+
+  state.activeTab=tab;
+  saveState();
+}
+
+document.addEventListener("click",event=>{
+  const tab=event.target.closest("[data-tab]");
+  if(tab){
+    switchTab(tab.dataset.tab);
+    return;
+  }
+
+  const close=event.target.closest("[data-close-position]");
+  if(close){
+    closePosition(Number(close.dataset.closePosition));
+  }
+});
+
+$("buyButton")?.addEventListener("click",()=>{
+  openPosition("BUY",$("tradeQuantity")?.value||1);
+});
+
+$("sellButton")?.addEventListener("click",()=>{
+  openPosition("SELL",$("tradeQuantity")?.value||1);
+});
+
+$("backtestButton")?.addEventListener("click",runBacktest);
+
+$("refreshButton")?.addEventListener("click",()=>{
+  refresh().catch(error=>{
+    console.error("Refresh error:",error);
+    addJournal("Ошибка обновления",String(error.message||error));
+  });
+});
+
+$("autoTradeToggle")?.addEventListener("change",event=>{
+  state.autoTrade=Boolean(event.target.checked);
+  saveState();
+  addJournal(
+    "Настройка",
+    "Автоторговля "+(state.autoTrade?"включена":"выключена")
+  );
+});
+
+function saveSettings(){
+  const threshold=Number($("confidenceThreshold")?.value||70);
+  const interval=Number($("refreshInterval")?.value||15);
+
+  state.threshold=Math.min(100,Math.max(0,threshold));
+  state.refreshInterval=Math.min(300,Math.max(5,interval));
+
+  saveState();
+
+  addJournal(
+    "Настройки",
+    "Порог сигнала: "+state.threshold+
+    "% · обновление: "+state.refreshInterval+" сек."
+  );
+
+  startRefreshTimer();
+}
+
+$("saveSettings")?.addEventListener("click",saveSettings);
+
+function startRefreshTimer(){
+  if(state.refreshTimer){
+    clearInterval(state.refreshTimer);
+  }
+
+  const interval=Math.max(5,Number(state.refreshInterval)||15)*1000;
+
+  state.refreshTimer=setInterval(()=>{
+    refreshQuote().catch(error=>{
+      console.warn("Quote refresh:",error);
+    });
+  },interval);
+}
+
+function loadSettings(){
+  if($("confidenceThreshold")){
+    $("confidenceThreshold").value=state.threshold??70;
+  }
+
+  if($("refreshInterval")){
+    $("refreshInterval").value=state.refreshInterval??15;
+  }
+
+  if($("autoTradeToggle")){
+    $("autoTradeToggle").checked=Boolean(state.autoTrade);
+  }
+}
+
+function escapeHTML(value){
+  return String(value??"").replace(/[&<>"']/g,char=>({
+    "&":"&amp;",
+    "<":"&lt;",
+    ">":"&gt;",
+    '"':"&quot;",
+    "'":"&#39;"
+  })[char]);
+}
+ function loadState(){
+  try{
+    const saved=localStorage.getItem("sniper_intelligence_state");
+
+    if(!saved) return;
+
+    const data=JSON.parse(saved);
+
+    if(!data || typeof data!=="object") return;
+
+    state.balance=Number.isFinite(Number(data.balance))
+      ?Number(data.balance):1000000;
+
+    state.positions=Array.isArray(data.positions)
+      ?data.positions:[];
+
+    state.journal=Array.isArray(data.journal)
+      ?data.journal:[];
+
+    state.autoTrade=Boolean(data.autoTrade);
+
+    state.threshold=Number.isFinite(Number(data.threshold))
+      ?Number(data.threshold):70;
+
+    state.refreshInterval=Number.isFinite(Number(data.refreshInterval))
+      ?Number(data.refreshInterval):15;
+
+    if(typeof data.activeTab==="string"){
+      state.activeTab=data.activeTab;
+    }
+
+  }catch(error){
+    console.warn("Не удалось восстановить состояние:",error);
+  }
+}
+
+function saveState(){
+  try{
+    const data={
+      balance:state.balance,
+      positions:state.positions,
+      journal:state.journal,
+      autoTrade:state.autoTrade,
+      threshold:state.threshold,
+      refreshInterval:state.refreshInterval,
+      activeTab:state.activeTab
+    };
+
+    localStorage.setItem(
+      "sniper_intelligence_state",
+      JSON.stringify(data)
+    );
+
+  }catch(error){
+    console.warn("Не удалось сохранить состояние:",error);
+  }
+}
+
+function showConnectionStatus(connected,message){
+  const element=$("connectionStatus");
+
+  if(!element) return;
+
+  element.textContent=message;
+  element.className=connected
+    ?"connection-status connected"
+    :"connection-status disconnected";
+}
+
+function showLastUpdate(){
+  const element=$("lastUpdate");
+
+  if(element){
+    element.textContent=
+      "Обновлено: "+new Date().toLocaleTimeString("ru-RU");
+  }
+}
+
+async function initializeMarket(){
+  showConnectionStatus(false,"Подключение к MOEX ISS...");
+
+  try{
+    await refresh();
+
+    showConnectionStatus(true,"Данные получены");
+    showLastUpdate();
+
+  }catch(error){
+    console.error("Ошибка первоначальной загрузки:",error);
+
+    showConnectionStatus(
+      false,
+      "Нет соединения с источником данных"
+    );
+  }
+}
+
+async function refresh(){
+  await refreshQuote();
+
+  try{
+    await refreshHistory();
+  }catch(error){
+    console.warn("Исторические данные недоступны:",error);
+  }
+
+  renderAll();
+  showLastUpdate();
+
+  if(state.autoTrade){
+    runAutoTrade();
+  }
+}
+
+function runAutoTrade(){
+  if(!state.autoTrade) return;
+
+  const result=robotSignal(state.candles||[]);
+  const current=Number(state.quote?.price||0);
+
+  if(!current || !result.ready) return;
+
+  const positions=state.positions||[];
+
+  if(result.signal==="BUY" && positions.length===0){
+    const quantity=Math.min(
+      1,
+      state.balance/current
+    );
+
+    if(quantity>0){
+      openPosition("BUY",quantity);
+    }
+  }
+
+  if(result.signal==="SELL"){
+    const buyIndex=positions.findIndex(p=>p.side==="BUY");
+
+    if(buyIndex>=0){
+      closePosition(buyIndex);
+    }
+  }
+}
+
+function validateApplication(){
+  const required=[
+    "matrix",
+    "scannerResults",
+    "journalRows"
+  ];
+
+  const missing=required.filter(id=>!$(id));
+
+  if(missing.length){
+    console.warn(
+      "Не найдены элементы интерфейса:",
+      missing.join(", ")
+    );
+  }
+}
+
+function init(){
+  loadState();
+
+  validateApplication();
+  loadSettings();
+
+  if(state.activeTab){
+    switchTab(state.activeTab);
+  }
+
+  renderAll();
+
+  initializeMarket();
+
+  startRefreshTimer();
+
+  setInterval(()=>{
+    if(document.visibilityState==="visible"){
+      refreshHistory().then(()=>{
+        renderAll();
+      }).catch(error=>{
+        console.warn("Ошибка обновления истории:",error);
+      });
+    }
+  },60000);
+
+  document.addEventListener("visibilitychange",()=>{
+    if(document.visibilityState==="visible"){
+      refreshQuote().then(renderAll).catch(error=>{
+        console.warn("Ошибка обновления цены:",error);
+      });
+    }
+  });
+
+  window.addEventListener("online",()=>{
+    showConnectionStatus(true,"Интернет доступен");
+    refresh().catch(console.warn);
+  });
+
+  window.addEventListener("offline",()=>{
+    showConnectionStatus(false,"Нет подключения к интернету");
+  });
+
+  console.log("SNIPER INTELLIGENCE CORE запущен.");
+}
+
+if(document.readyState==="loading"){
+  document.addEventListener("DOMContentLoaded",init);
+}else{
+  init();
+}
 </script>
 </body>
 </html>
