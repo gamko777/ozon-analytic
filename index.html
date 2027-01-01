@@ -1,1165 +1,101 @@
 
-import os
-import time
-import json
-import sqlite3
-import threading
-import logging
-from datetime import datetime, date
-from contextlib import contextmanager
-
-import requests
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
-from pydantic import BaseModel
-
-# ============================================================
-# MOEX PAPER TRADER — SINGLE FILE APPLICATION
-# Только виртуальная торговля. Не подключается к брокеру.
-# ============================================================
-
-APP_NAME = "MOEX Paper Trader"
-DB_PATH = os.getenv("DB_PATH", "trader.db")
-START_CAPITAL = 1_000_000.0
-
-# Настройки виртуальной торговли
-COMMISSION = 0.0005
-SLIPPAGE = 0.0005
-RISK_FRACTION = 0.005
-MAX_POSITIONS = 10
-STOP_PERCENT = 0.012
-TAKE_PERCENT = 0.025
-SCAN_INTERVAL = 60
-POLL_INTERVAL = 10
-
-# Universe — список ликвидных акций для первоначального сканирования.
-# Список можно менять в интерфейсе/настройках проекта.
-TICKERS = [
-    "SBER", "SBERP", "GAZP", "LKOH", "ROSN",
-    "NVTK", "YDEX", "GMKN", "CHMF", "NLMK",
-    "MAGN", "MTSS", "MGNT", "T", "VTBR",
-    "ALRS", "AFKS", "MOEX", "OZON", "PLZL",
-    "PHOR", "IRAO", "HYDR", "RUAL", "AFLT",
-    "SNGS", "SNGSP", "TRNFP", "FLOT", "PIKK",
-    "HEAD", "FIXP", "POSI", "CNRU", "BSPB"
-]
-
-MOEX = "https://iss.moex.com/iss"
-
-logging.basicConfig(level=logging.INFO)
-log = logging.getLogger("moex-trader")
-
-app = FastAPI(title=APP_NAME)
-session = requests.Session()
-session.headers.update({"User-Agent": "MOEX-Paper-Trader/1.0"})
-
-db_lock = threading.RLock()
-trade_lock = threading.RLock()
-worker_stop = threading.Event()
-worker_thread = None
-
-settings = {
-    "auto": False,
-    "risk_fraction": RISK_FRACTION,
-    "max_positions": MAX_POSITIONS,
-    "stop_percent": STOP_PERCENT,
-    "take_percent": TAKE_PERCENT,
-    "scan_interval": SCAN_INTERVAL,
-    "voice": True
-}
-
-# ============================================================
-# DATABASE
-# ============================================================
-
-@contextmanager
-def database():
-    with db_lock:
-        con = sqlite3.connect(DB_PATH, timeout=30)
-        con.row_factory = sqlite3.Row
-        try:
-            yield con
-            con.commit()
-        except Exception:
-            con.rollback()
-            raise
-        finally:
-            con.close()
-
-
-def init_db():
-    with database() as con:
-        con.execute("""
-            CREATE TABLE IF NOT EXISTS account (
-                id INTEGER PRIMARY KEY CHECK(id=1),
-                initial_capital REAL NOT NULL,
-                cash REAL NOT NULL
-            )
-        """)
-
-        con.execute("""
-            CREATE TABLE IF NOT EXISTS positions (
-                ticker TEXT PRIMARY KEY,
-                quantity INTEGER NOT NULL,
-                entry_price REAL NOT NULL,
-                stop_price REAL NOT NULL,
-                take_price REAL NOT NULL,
-                entry_time TEXT NOT NULL,
-                entry_commission REAL NOT NULL,
-                entry_reason TEXT
-            )
-        """)
-
-        con.execute("""
-            CREATE TABLE IF NOT EXISTS trades (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                ticker TEXT NOT NULL,
-                side TEXT NOT NULL,
-                quantity INTEGER NOT NULL,
-                price REAL NOT NULL,
-                commission REAL NOT NULL,
-                pnl REAL NOT NULL,
-                reason TEXT,
-                timestamp TEXT NOT NULL
-            )
-        """)
-
-        con.execute("""
-            CREATE TABLE IF NOT EXISTS events (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                level TEXT NOT NULL,
-                message TEXT NOT NULL,
-                timestamp TEXT NOT NULL
-            )
-        """)
-
-        con.execute("""
-            CREATE TABLE IF NOT EXISTS equity (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                cash REAL NOT NULL,
-                equity REAL NOT NULL,
-                timestamp TEXT NOT NULL
-            )
-        """)
-
-        con.execute("""
-            CREATE TABLE IF NOT EXISTS daily_reports (
-                day TEXT PRIMARY KEY,
-                trades INTEGER NOT NULL,
-                pnl REAL NOT NULL,
-                equity REAL NOT NULL,
-                report TEXT NOT NULL
-            )
-        """)
-
-        row = con.execute(
-            "SELECT id FROM account WHERE id=1"
-        ).fetchone()
-
-        if row is None:
-            con.execute(
-                "INSERT INTO account(id,initial_capital,cash) VALUES(1,?,?)",
-                (START_CAPITAL, START_CAPITAL)
-            )
-
-
-def event(message, level="INFO"):
-    stamp = datetime.now().astimezone().isoformat()
-    log.info(message)
-
-    with database() as con:
-        con.execute(
-            "INSERT INTO events(level,message,timestamp) VALUES(?,?,?)",
-            (level, message, stamp)
-        )
-
-
-# ============================================================
-# MOEX DATA
-# ============================================================
-
-def moex_get(path, params=None):
-    url = MOEX + path
-    try:
-        response = session.get(url, params=params, timeout=12)
-        response.raise_for_status()
-        return response.json()
-    except Exception as exc:
-        log.warning("MOEX request failed: %s", exc)
-        return None
-
-
-def get_quote(ticker):
-    data = moex_get(
-        f"/engines/stock/markets/shares/securities/{ticker}.json",
-        {
-            "iss.meta": "off",
-            "iss.only": "marketdata,securities",
-            "marketdata.columns":
-                "SECID,LAST,BID,OFFER,OPEN,HIGH,LOW,VALTODAY",
-            "securities.columns": "SECID,SHORTNAME"
-        }
-    )
-
-    if not data:
-        return None
-
-    try:
-        market = data["marketdata"]["data"]
-        securities = data["securities"]["data"]
-
-        if not market:
-            return None
-
-        row = dict(zip(data["marketdata"]["columns"], market[0]))
-        name = ticker
-
-        if securities:
-            sec = dict(zip(data["securities"]["columns"], securities[0]))
-            name = sec.get("SHORTNAME") or ticker
-
-        last = row.get("LAST")
-        bid = row.get("BID")
-        ask = row.get("OFFER")
-
-        if last is None or float(last) <= 0:
-            return None
-
-        return {
-            "ticker": ticker,
-            "name": name,
-            "last": float(last),
-            "bid": float(bid) if bid else float(last),
-            "ask": float(ask) if ask else float(last),
-            "open": float(row["OPEN"]) if row.get("OPEN") else None,
-            "high": float(row["HIGH"]) if row.get("HIGH") else None,
-            "low": float(row["LOW"]) if row.get("LOW") else None,
-            "volume": float(row["VALTODAY"]) if row.get("VALTODAY") else 0
-        }
-
-    except (ValueError, KeyError, TypeError, IndexError):
-        return None
-
-
-def get_candles(ticker, interval=10):
-    data = moex_get(
-        f"/engines/stock/markets/shares/securities/{ticker}/candles.json",
-        {
-            "interval": interval,
-            "iss.meta": "off",
-            "candles.columns": "begin,open,close,high,low,volume"
-        }
-    )
-
-    if not data:
-        return []
-
-    try:
-        columns = data["candles"]["columns"]
-        rows = data["candles"]["data"]
-
-        return [
-            dict(zip(columns, row))
-            for row in rows
-            if row[1] is not None and row[2] is not None
-        ]
-    except (KeyError, TypeError):
-        return []
-
-
-# ============================================================
-# STRATEGY INDICATORS
-# ============================================================
-
-def ema(values, period):
-    if len(values) < period:
-        return None
-
-    alpha = 2 / (period + 1)
-    result = sum(values[:period]) / period
-
-    for value in values[period:]:
-        result = value * alpha + result * (1 - alpha)
-
-    return result
-
-
-def rsi(values, period=14):
-    if len(values) < period + 1:
-        return None
-
-    changes = [
-        values[i] - values[i - 1]
-        for i in range(1, len(values))
-    ]
-
-    gains = [max(x, 0) for x in changes[-period:]]
-    losses = [abs(min(x, 0)) for x in changes[-period:]]
-
-    avg_gain = sum(gains) / period
-    avg_loss = sum(losses) / period
-
-    if avg_loss == 0:
-        return 100
-
-    rs = avg_gain / avg_loss
-    return 100 - 100 / (1 + rs)
-
-
-def analyze(ticker):
-    candles = get_candles(ticker)
-
-    if len(candles) < 30:
-        return None
-
-    closes = [float(c["close"]) for c in candles]
-    volumes = [float(c["volume"] or 0) for c in candles]
-
-    fast = ema(closes, 9)
-    slow = ema(closes, 21)
-    strength = rsi(closes)
-
-    if fast is None or slow is None or strength is None:
-        return None
-
-    previous_fast = ema(closes[:-1], 9)
-    previous_slow = ema(closes[:-1], 21)
-
-    if previous_fast is None or previous_slow is None:
-        return None
-
-    current_volume = volumes[-1]
-    average_volume = (
-        sum(volumes[-11:-1]) / 10
-        if len(volumes) >= 11 else 0
-    )
-
-    score = 0
-    reasons = []
-
-    if fast > slow:
-        score += 1
-        reasons.append("EMA 9 выше EMA 21")
-
-    if previous_fast <= previous_slow and fast > slow:
-        score += 2
-        reasons.append("Пересечение EMA вверх")
-
-    if 50 <= strength <= 70:
-        score += 1
-        reasons.append("RSI в диапазоне силы")
-
-    if average_volume > 0 and current_volume > average_volume:
-        score += 1
-        reasons.append("Объём выше среднего")
-
-    if closes[-1] > closes[-2]:
-        score += 1
-        reasons.append("Положительная последняя свеча")
-
-    return {
-        "ticker": ticker,
-        "price": closes[-1],
-        "ema_fast": round(fast, 4),
-        "ema_slow": round(slow, 4),
-        "rsi": round(strength, 2),
-        "score": score,
-        "reasons": reasons,
-        "candles": candles[-100:]
-    }
-
-
-# ============================================================
-# PAPER EXECUTION
-# ============================================================
-
-def get_cash():
-    with database() as con:
-        row = con.execute(
-            "SELECT cash FROM account WHERE id=1"
-        ).fetchone()
-        return float(row["cash"])
-
-
-def get_positions():
-    with database() as con:
-        rows = con.execute(
-            "SELECT * FROM positions ORDER BY entry_time"
-        ).fetchall()
-        return [dict(row) for row in rows]
-
-
-def open_position(ticker, quote, analysis):
-    with trade_lock:
-        if any(p["ticker"] == ticker for p in get_positions()):
-            return False
-
-        positions = get_positions()
-
-        if len(positions) >= int(settings["max_positions"]):
-            return False
-
-        price = quote["ask"] * (1 + SLIPPAGE)
-
-        risk_money = get_cash() * float(settings["risk_fraction"])
-        stop_distance = price * float(settings["stop_percent"])
-
-        if stop_distance <= 0:
-            return False
-
-        quantity = int(risk_money / stop_distance)
-
-        if quantity <= 0:
-            return False
-
-        # Не занимать весь капитал одной сделкой.
-        max_affordable = int(
-            get_cash() / (price * (1 + COMMISSION))
-        )
-
-        quantity = min(quantity, max_affordable)
-
-        if quantity <= 0:
-            return False
-
-        gross = quantity * price
-        commission = gross * COMMISSION
-        total = gross + commission
-
-        with database() as con:
-            row = con.execute(
-                "SELECT cash FROM account WHERE id=1"
-            ).fetchone()
-
-            cash = float(row["cash"])
-
-            if total > cash:
-                return False
-
-            con.execute(
-                "UPDATE account SET cash=? WHERE id=1",
-                (cash - total,)
-            )
-
-            con.execute("""
-                INSERT INTO positions(
-                    ticker,quantity,entry_price,stop_price,
-                    take_price,entry_time,entry_commission,entry_reason
-                ) VALUES(?,?,?,?,?,?,?,?)
-            """, (
-                ticker,
-                quantity,
-                price,
-                price * (1 - float(settings["stop_percent"])),
-                price * (1 + float(settings["take_percent"])),
-                datetime.now().astimezone().isoformat(),
-                commission,
-                "; ".join(analysis["reasons"])
-            ))
-
-            con.execute("""
-                INSERT INTO trades(
-                    ticker,side,quantity,price,commission,
-                    pnl,reason,timestamp
-                ) VALUES(?,?,?,?,?,?,?,?)
-            """, (
-                ticker, "BUY", quantity, price, commission,
-                -commission, "SIGNAL ENTRY",
-                datetime.now().astimezone().isoformat()
-            ))
-
-        event(
-            f"ВИРТУАЛЬНАЯ ПОКУПКА {ticker}: "
-            f"{quantity} шт. по {price:.2f} ₽"
-        )
-
-        return True
-
-
-def close_position(position, quote, reason):
-    with trade_lock:
-        ticker = position["ticker"]
-        bid = quote["bid"]
-
-        price = bid * (1 - SLIPPAGE)
-        quantity = int(position["quantity"])
-
-        gross = quantity * price
-        commission = gross * COMMISSION
-
-        entry_price = float(position["entry_price"])
-        entry_commission = float(position["entry_commission"])
-
-        pnl = (
-            (price - entry_price) * quantity
-            - commission
-            - entry_commission
-        )
-
-        with database() as con:
-            current = con.execute(
-                "SELECT ticker FROM positions WHERE ticker=?",
-                (ticker,)
-            ).fetchone()
-
-            if current is None:
-                return False
-
-            con.execute(
-                "UPDATE account SET cash=cash+? WHERE id=1",
-                (gross - commission,)
-            )
-
-            con.execute(
-                "DELETE FROM positions WHERE ticker=?",
-                (ticker,)
-            )
-
-            con.execute("""
-                INSERT INTO trades(
-                    ticker,side,quantity,price,commission,
-                    pnl,reason,timestamp
-                ) VALUES(?,?,?,?,?,?,?,?)
-            """, (
-                ticker, "SELL", quantity, price,
-                commission, pnl, reason,
-                datetime.now().astimezone().isoformat()
-            ))
-
-        event(
-            f"ВИРТУАЛЬНАЯ ПРОДАЖА {ticker}: "
-            f"{price:.2f} ₽. Результат: {pnl:+.2f} ₽. Причина: {reason}"
-        )
-
-        return True
-
-
-# ============================================================
-# POSITION MANAGEMENT
-# ============================================================
-
-def manage_positions():
-    positions = get_positions()
-
-    for position in positions:
-        ticker = position["ticker"]
-        quote = get_quote(ticker)
-
-        if not quote:
-            continue
-
-        price = quote["bid"]
-
-        if price <= float(position["stop_price"]):
-            close_position(position, quote, "STOP LOSS")
-
-        elif price >= float(position["take_price"]):
-            close_position(position, quote, "TAKE PROFIT")
-
-        else:
-            # Не переносим позиции через завершение торговой сессии.
-            # Время проверяется по локальным часам сервера.
-            now = datetime.now().astimezone()
-
-            if now.hour > 18 or (
-                now.hour == 18 and now.minute >= 40
-            ):
-                close_position(position, quote, "END OF DAY")
-
-
-# ============================================================
-# MARKET SCANNER
-# ============================================================
-
-last_scan = None
-last_scan_results = []
-scan_lock = threading.Lock()
-
-
-def scan_market():
-    global last_scan, last_scan_results
-
-    if not scan_lock.acquire(blocking=False):
-        return {"message": "Сканирование уже выполняется"}
-
-    try:
-        event("Начато сканирование рынка")
-        results = []
-
-        for ticker in TICKERS:
-            if worker_stop.is_set():
-                break
-
-            try:
-                analysis = analyze(ticker)
-
-                if not analysis:
-                    continue
-
-                quote = get_quote(ticker)
-
-                if not quote:
-                    continue
-
-                item = {
-                    "ticker": ticker,
-                    "price": quote["last"],
-                    "score": analysis["score"],
-                    "rsi": analysis["rsi"],
-                    "reasons": analysis["reasons"]
-                }
-
-                results.append(item)
-
-                # Консервативный фильтр для прототипа.
-                # Это не гарантирует прибыльность сигнала.
-                if analysis["score"] >= 4:
-                    open_position(ticker, quote, analysis)
-
-            except Exception as exc:
-                log.exception("Scan error %s: %s", ticker, exc)
-
-        last_scan_results = sorted(
-            results,
-            key=lambda x: x["score"],
-            reverse=True
-        )
-
-        last_scan = datetime.now().astimezone().isoformat()
-
-        event(
-            f"Сканирование завершено. Обработано: {len(results)}"
-        )
-
-        return {
-            "message": "Сканирование завершено",
-            "count": len(results),
-            "results": last_scan_results
-        }
-
-    finally:
-        scan_lock.release()
-
-
-# ============================================================
-# ACCOUNT AND STATISTICS
-# ============================================================
-
-def account_snapshot():
-    positions = get_positions()
-    cash = get_cash()
-
-    market_value = 0
-    unrealized = 0
-    position_data = []
-
-    for position in positions:
-        quote = get_quote(position["ticker"])
-
-        if not quote:
-            continue
-
-        price = quote["bid"]
-        value = position["quantity"] * price
-        cost = position["quantity"] * position["entry_price"]
-
-        pnl = (
-            (price - position["entry_price"])
-            * position["quantity"]
-            - position["entry_commission"]
-        )
-
-        market_value += value
-        unrealized += pnl
-
-        position_data.append({
-            **position,
-            "last_price": price,
-            "market_value": value,
-            "unrealized_pnl": pnl
-        })
-
-    equity = cash + market_value
-
-    with database() as con:
-        row = con.execute(
-            "SELECT initial_capital FROM account WHERE id=1"
-        ).fetchone()
-
-        initial = float(row["initial_capital"])
-
-    return {
-        "initial_capital": initial,
-        "cash": cash,
-        "market_value": market_value,
-        "equity": equity,
-        "total_pnl": equity - initial,
-        "unrealized_pnl": unrealized,
-        "positions": position_data
-    }
-
-
-def save_equity():
-    snapshot = account_snapshot()
-
-    with database() as con:
-        con.execute("""
-            INSERT INTO equity(cash,equity,timestamp)
-            VALUES(?,?,?)
-        """, (
-            snapshot["cash"],
-            snapshot["equity"],
-            datetime.now().astimezone().isoformat()
-        ))
-
-
-def get_statistics():
-    with database() as con:
-        trades = con.execute("""
-            SELECT * FROM trades
-            WHERE side='SELL'
-            ORDER BY id DESC
-        """).fetchall()
-
-    closed = [dict(x) for x in trades]
-    pnls = [float(x["pnl"]) for x in closed]
-
-    wins = [x for x in pnls if x > 0]
-    losses = [x for x in pnls if x < 0]
-
-    return {
-        "closed_trades": len(pnls),
-        "winning_trades": len(wins),
-        "losing_trades": len(losses),
-        "win_rate": (
-            len(wins) / len(pnls) * 100 if pnls else 0
-        ),
-        "total_realized_pnl": sum(pnls),
-        "average_trade": (
-            sum(pnls) / len(pnls) if pnls else 0
-        ),
-        "average_win": (
-            sum(wins) / len(wins) if wins else 0
-        ),
-        "average_loss": (
-            sum(losses) / len(losses) if losses else 0
-        )
-    }
-
-
-# ============================================================
-# DAILY REPORT
-# ============================================================
-
-def create_daily_report():
-    today = date.today().isoformat()
-
-    with database() as con:
-        rows = con.execute("""
-            SELECT * FROM trades
-            WHERE side='SELL'
-            AND timestamp LIKE ?
-        """, (today + "%",)).fetchall()
-
-        pnl = sum(float(r["pnl"]) for r in rows)
-
-    snapshot = account_snapshot()
-
-    report = {
-        "date": today,
-        "closed_trades": len(rows),
-        "realized_pnl": pnl,
-        "equity": snapshot["equity"],
-        "result": "PROFIT" if pnl > 0 else (
-            "LOSS" if pnl < 0 else "ZERO"
-        )
-    }
-
-    with database() as con:
-        con.execute("""
-            INSERT OR REPLACE INTO daily_reports(
-                day,trades,pnl,equity,report
-            ) VALUES(?,?,?,?,?)
-        """, (
-            today,
-            len(rows),
-            pnl,
-            snapshot["equity"],
-            json.dumps(report, ensure_ascii=False)
-        ))
-
-    event(
-        f"Итог дня: {pnl:+.2f} ₽. "
-        f"Закрытых сделок: {len(rows)}"
-    )
-
-    return report
-
-
-# ============================================================
-# BACKGROUND WORKER
-# ============================================================
-
-def worker_loop():
-    global last_scan
-
-    event("Фоновый процесс запущен")
-
-    while not worker_stop.is_set():
-        try:
-            if settings["auto"]:
-                manage_positions()
-
-                now = datetime.now().astimezone()
-
-                # Примерный временной фильтр, не официальный
-                # календарь Московской биржи.
-                if 10 <= now.hour < 19:
-                    should_scan = True
-
-                    if last_scan:
-                        try:
-                            previous = datetime.fromisoformat(last_scan)
-                            elapsed = (
-                                datetime.now().astimezone() - previous
-                            ).total_seconds()
-
-                            should_scan = (
-                                elapsed >= settings["scan_interval"]
-                            )
-                        except ValueError:
-                            pass
-
-                    if should_scan:
-                        scan_market()
-
-                save_equity()
-
-        except Exception as exc:
-            log.exception("Worker error: %s", exc)
-            event(f"Ошибка фонового процесса: {exc}", "ERROR")
-
-        worker_stop.wait(POLL_INTERVAL)
-
-
-@app.on_event("startup")
-def startup():
-    global worker_thread
-
-    init_db()
-
-    worker_stop.clear()
-
-    worker_thread = threading.Thread(
-        target=worker_loop,
-        daemon=True
-    )
-    worker_thread.start()
-
-    event("Приложение запущено")
-
-
-@app.on_event("shutdown")
-def shutdown():
-    worker_stop.set()
-    event("Приложение остановлено")
-
-
-# ============================================================
-# API
-# ============================================================
-
-class SettingsRequest(BaseModel):
-    auto: bool | None = None
-    risk_fraction: float | None = None
-    max_positions: int | None = None
-    stop_percent: float | None = None
-    take_percent: float | None = None
-    scan_interval: int | None = None
-    voice: bool | None = None
-
-
-@app.get("/api/status")
-def status():
-    snapshot = account_snapshot()
-
-    with database() as con:
-        events = con.execute("""
-            SELECT * FROM events
-            ORDER BY id DESC LIMIT 50
-        """).fetchall()
-
-        trades = con.execute("""
-            SELECT * FROM trades
-            ORDER BY id DESC LIMIT 100
-        """).fetchall()
-
-        equity = con.execute("""
-            SELECT * FROM equity
-            ORDER BY id DESC LIMIT 200
-        """).fetchall()
-
-    return {
-        **snapshot,
-        "statistics": get_statistics(),
-        "positions": snapshot["positions"],
-        "trades": [dict(x) for x in trades],
-        "events": [dict(x) for x in events],
-        "equity_history": [
-            dict(x) for x in reversed(equity)
-        ],
-        "scan_results": last_scan_results,
-        "last_scan": last_scan,
-        "settings": settings
-    }
-
-
-@app.post("/api/scan")
-def api_scan():
-    return scan_market()
-
-
-@app.post("/api/auto")
-def toggle_auto():
-    settings["auto"] = not settings["auto"]
-
-    event(
-        "Автоматический режим включён"
-        if settings["auto"]
-        else "Автоматический режим выключен"
-    )
-
-    return {"auto": settings["auto"]}
-
-
-@app.post("/api/settings")
-def update_settings(data: SettingsRequest):
-    values = data.model_dump(exclude_none=True)
-
-    if "risk_fraction" in values:
-        if not 0.001 <= values["risk_fraction"] <= 0.02:
-            raise HTTPException(
-                400, "Риск должен быть от 0.1% до 2%"
-            )
-
-    if "max_positions" in values:
-        if not 1 <= values["max_positions"] <= 30:
-            raise HTTPException(
-                400, "Количество позиций должно быть от 1 до 30"
-            )
-
-    if "stop_percent" in values:
-        if not 0.002 <= values["stop_percent"] <= 0.1:
-            raise HTTPException(400, "Некорректный стоп")
-
-    if "take_percent" in values:
-        if not 0.002 <= values["take_percent"] <= 0.2:
-            raise HTTPException(400, "Некорректная цель")
-
-    if "scan_interval" in values:
-        if not 30 <= values["scan_interval"] <= 3600:
-            raise HTTPException(400, "Интервал от 30 до 3600 секунд")
-
-    settings.update(values)
-
-    event("Настройки изменены")
-
-    return settings
-
-
-@app.get("/api/candles/{ticker}")
-def api_candles(ticker: str):
-    ticker = ticker.upper()
-
-    if ticker not in TICKERS:
-        raise HTTPException(404, "Тикер отсутствует в списке")
-
-    candles = get_candles(ticker)
-
-    return {"ticker": ticker, "candles": candles}
-
-
-@app.get("/api/report")
-def api_report():
-    return create_daily_report()
-
-
-@app.get("/api/reports")
-def api_reports():
-    with database() as con:
-        rows = con.execute("""
-            SELECT * FROM daily_reports
-            ORDER BY day DESC LIMIT 365
-        """).fetchall()
-
-    return [dict(x) for x in rows]
-
-
-@app.post("/api/reset")
-def reset_account():
-    if get_positions():
-        raise HTTPException(
-            400,
-            "Сначала закройте все открытые позиции"
-        )
-
-    with database() as con:
-        con.execute("DELETE FROM trades")
-        con.execute("DELETE FROM events")
-        con.execute("DELETE FROM equity")
-        con.execute("DELETE FROM daily_reports")
-        con.execute("""
-            UPDATE account
-            SET initial_capital=?, cash=?
-            WHERE id=1
-        """, (START_CAPITAL, START_CAPITAL))
-
-    event("Виртуальный счёт сброшен")
-
-    return {"message": "Счёт сброшен"}
-
-
-@app.post("/api/close/{ticker}")
-def api_close(ticker: str):
-    ticker = ticker.upper()
-
-    position = next(
-        (p for p in get_positions() if p["ticker"] == ticker),
-        None
-    )
-
-    if not position:
-        raise HTTPException(404, "Позиция не найдена")
-
-    quote = get_quote(ticker)
-
-    if not quote:
-        raise HTTPException(503, "Нет актуальной котировки")
-
-    close_position(position, quote, "MANUAL CLOSE")
-
-    return {"message": "Позиция закрыта"}
-
-
-# ============================================================
-# HTML INTERFACE
-# ============================================================
-
-HTML = r"""
 <!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MOEX Paper Trader</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MOEX Autonomous Trader</title>
 <style>
+:root{
+ --bg:#0b1020;--panel:#151e33;--border:#293650;
+ --text:#edf2ff;--muted:#91a1bb;--green:#32d399;
+ --red:#fb6477;--blue:#548cff;--yellow:#f6c75b;
+}
 *{box-sizing:border-box}
-body{
-    margin:0;
-    background:#0b1020;
-    color:#e7ecf7;
-    font-family:Arial,sans-serif;
-}
-header{
-    background:#111a30;
-    padding:20px;
-    border-bottom:1px solid #29334b;
-}
-h1{margin:0;font-size:23px}
-main{padding:18px;max-width:1500px;margin:auto}
-.grid{
-    display:grid;
-    grid-template-columns:repeat(auto-fit,minmax(190px,1fr));
-    gap:12px;
-}
-.card{
-    background:#151e33;
-    border:1px solid #293650;
-    border-radius:12px;
-    padding:17px;
-    margin-bottom:13px;
-}
-.metric{font-size:25px;font-weight:bold;margin-top:8px}
-.muted{color:#92a1bb;font-size:13px}
-button{
-    padding:12px 18px;
-    border:0;
-    border-radius:8px;
-    color:white;
-    background:#2563eb;
-    cursor:pointer;
-    margin:4px;
-    font-weight:bold;
-}
+body{margin:0;background:var(--bg);color:var(--text);
+ font-family:Arial,sans-serif}
+header{padding:22px;background:#111a30;border-bottom:1px solid var(--border)}
+header h1{margin:0;font-size:23px}
+header p{margin:8px 0 0;color:var(--muted);font-size:13px}
+main{max-width:1500px;margin:auto;padding:18px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--border);
+ border-radius:12px;padding:17px;margin-bottom:14px;min-width:0}
+.metric{font-size:25px;font-weight:bold;margin-top:9px;overflow-wrap:anywhere}
+.muted{color:var(--muted);font-size:13px}
+.green{color:var(--green)}.red{color:var(--red)}
+.yellow{color:var(--yellow)}
+button{border:0;border-radius:8px;padding:12px 17px;margin:4px;
+ background:var(--blue);color:white;font-weight:bold;cursor:pointer}
 button:hover{opacity:.85}
-.danger{background:#b83245}
-.green{color:#42d392}
-.red{color:#ff667b}
+button:disabled{opacity:.4;cursor:wait}
+button.danger{background:#a9364c}
+button.secondary{background:#35425d}
+input,select{background:#0b1020;color:white;border:1px solid #35425d;
+ padding:9px;border-radius:6px;max-width:130px}
+label{display:inline-block;margin:8px;font-size:13px}
+h2{font-size:17px;margin:0 0 14px}
 table{width:100%;border-collapse:collapse;font-size:13px}
-th,td{
-    padding:10px 8px;
-    text-align:left;
-    border-bottom:1px solid #293650;
-}
-th{color:#92a1bb}
+td,th{padding:10px 8px;text-align:left;border-bottom:1px solid var(--border)}
+th{color:var(--muted)}
 .scroll{overflow-x:auto}
-h2{font-size:17px;margin-top:0}
-input{
-    background:#0b1020;
-    color:white;
-    border:1px solid #34425e;
-    padding:9px;
-    border-radius:6px;
-    width:90px;
+#events{max-height:300px;overflow:auto}
+.event{padding:9px;border-bottom:1px solid var(--border);font-size:12px}
+canvas{width:100%;height:260px;display:block}
+.status{padding:10px;background:#0b1020;border-radius:8px;
+ color:var(--muted);font-size:13px;margin-top:10px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;
+ background:var(--green);margin-right:6px}
+footer{padding:20px;text-align:center;color:var(--muted);font-size:12px}
+@media(max-width:600px){
+ main{padding:10px}
+ .metric{font-size:21px}
+ header{padding:16px}
 }
-.status{color:#42d392}
-#messages{max-height:300px;overflow:auto}
-.message{padding:8px;border-bottom:1px solid #293650;font-size:12px}
-canvas{max-height:300px}
 </style>
 </head>
 <body>
+
 <header>
-<h1>MOEX PAPER TRADER</h1>
-<div class="muted">Виртуальная торговля · Московская биржа ·
-<span class="status">Paper mode</span></div>
+<h1>MOEX AUTONOMOUS TRADER</h1>
+<p>Московская биржа · Виртуальная торговля · Стартовый капитал 1 000 000 ₽</p>
 </header>
 
 <main>
 
 <div class="card">
-<button onclick="scan()">СКАНИРОВАТЬ РЫНОК</button>
-<button onclick="auto()">АВТОРЕЖИМ</button>
-<button onclick="voiceToggle()">ГОЛОС</button>
-<button onclick="report()">ОТЧЁТ ЗА ДЕНЬ</button>
-<div id="status" class="muted">Подключение...</div>
+<button id="scanButton" onclick="scanMarket()">СКАНИРОВАТЬ РЫНОК</button>
+<button id="autoButton" onclick="toggleAuto()">АВТОРЕЖИМ: ВЫКЛ</button>
+<button class="secondary" onclick="toggleVoice()">ГОЛОС: ВКЛ</button>
+<button class="secondary" onclick="makeReport()">ИТОГ ДНЯ</button>
+<button class="danger" onclick="resetAccount()">СБРОСИТЬ СЧЁТ</button>
+<div class="status" id="status"><span class="dot"></span>Приложение готово к работе</div>
 </div>
 
 <div class="grid">
 <div class="card">
-<div class="muted">Виртуальный капитал</div>
-<div class="metric" id="equity">—</div>
+<div class="muted">Общая стоимость портфеля</div>
+<div class="metric" id="equity">1 000 000 ₽</div>
 </div>
 <div class="card">
-<div class="muted">Свободные средства</div>
-<div class="metric" id="cash">—</div>
+<div class="muted">Свободные деньги</div>
+<div class="metric" id="cash">1 000 000 ₽</div>
 </div>
 <div class="card">
 <div class="muted">Общий результат</div>
-<div class="metric" id="pnl">—</div>
+<div class="metric" id="totalPnl">0 ₽</div>
 </div>
 <div class="card">
 <div class="muted">Открытые позиции</div>
-<div class="metric" id="positionsCount">—</div>
-</div>
-<div class="card">
-<div class="muted">Процент прибыльных сделок</div>
-<div class="metric" id="winRate">—</div>
+<div class="metric" id="positionCount">0</div>
 </div>
 <div class="card">
 <div class="muted">Закрытые сделки</div>
-<div class="metric" id="tradeCount">—</div>
+<div class="metric" id="tradeCount">0</div>
+</div>
+<div class="card">
+<div class="muted">Доля прибыльных сделок</div>
+<div class="metric" id="winRate">0%</div>
 </div>
 </div>
 
@@ -1169,12 +105,12 @@ canvas{max-height:300px}
 </div>
 
 <div class="card">
-<h2>Открытые виртуальные позиции</h2>
+<h2>Текущие виртуальные позиции</h2>
 <div class="scroll">
 <table>
 <thead><tr>
 <th>Акция</th><th>Количество</th><th>Вход</th>
-<th>Цена</th><th>Стоп</th><th>Цель</th>
+<th>Текущая цена</th><th>Стоп</th><th>Цель</th>
 <th>Результат</th><th>Действие</th>
 </tr></thead>
 <tbody id="positions"></tbody>
@@ -1187,8 +123,8 @@ canvas{max-height:300px}
 <div class="scroll">
 <table>
 <thead><tr>
-<th>Акция</th><th>Цена</th><th>Баллы</th>
-<th>RSI</th><th>Причины</th>
+<th>Тикер</th><th>Цена</th><th>Баллы</th>
+<th>RSI</th><th>Сигнал</th>
 </tr></thead>
 <tbody id="signals"></tbody>
 </table>
@@ -1211,281 +147,991 @@ canvas{max-height:300px}
 
 <div class="card">
 <h2>Журнал событий</h2>
-<div id="messages"></div>
+<div id="events"></div>
 </div>
 
 <div class="card">
 <h2>Настройки стратегии</h2>
-<label>Риск на сделку: <input id="risk" type="number"
-step="0.001" min="0.001" max="0.02" value="0.005"></label>
-<label>Максимум позиций: <input id="maxpos" type="number"
-min="1" max="30" value="10"></label>
-<label>Стоп %: <input id="stop" type="number"
-step="0.001" value="0.012"></label>
-<label>Цель %: <input id="take" type="number"
-step="0.001" value="0.025"></label>
-<label>Сканирование, сек: <input id="interval" type="number"
-min="30" value="60"></label>
-<button onclick="saveSettings()">СОХРАНИТЬ НАСТРОЙКИ</button>
+<label>Риск на сделку
+<input id="risk" type="number" value="0.005" min="0.001" max="0.02" step="0.001">
+</label>
+<label>Максимум позиций
+<input id="maxPositions" type="number" value="10" min="1" max="30">
+</label>
+<label>Стоп %
+<input id="stop" type="number" value="0.012" min="0.002" max="0.1" step="0.001">
+</label>
+<label>Цель %
+<input id="take" type="number" value="0.025" min="0.002" max="0.2" step="0.001">
+</label>
+<label>Интервал сканирования
+<input id="interval" type="number" value="60" min="30">
+</label>
+<button onclick="saveSettings()">СОХРАНИТЬ</button>
 </div>
 
 <div class="card">
-<h2>Важно</h2>
-<div class="muted">
-Это экспериментальная система виртуальной торговли.
-Данные поступают из MOEX ISS и могут задерживаться или
-быть недоступны. Стратегия использует технические индикаторы,
-не гарантирует прибыль и не является проверенной торговой
-системой. Автоматический режим работает только пока сервер
-запущен. Для реального использования необходимо проверить
-торговые часы, комиссии, задержки данных и правила MOEX.
-</div>
+<h2>О системе</h2>
+<p class="muted">
+Приложение предназначено исключительно для виртуальной торговли.
+Реальные брокерские заявки не отправляются. Котировки и свечи
+запрашиваются из MOEX ISS. Если источник недоступен или браузер
+блокирует запросы, сканирование сообщит об ошибке.
+</p>
+<p class="muted">
+Состояние счёта хранится в локальном хранилище браузера.
+Оно привязано к браузеру и устройству, а не синхронизируется
+между пользователями.
+</p>
 </div>
 
 </main>
 
+<footer>
+MOEX Paper Trader · Виртуальная торговля · Версия 1.0
+</footer>
+
 <script>
-let chart;
-let voiceEnabled = true;
-let previousEvents = new Set();
+"use strict";
 
-function money(x){
-    return Number(x||0).toLocaleString("ru-RU",{
-        maximumFractionDigits:2
-    })+" ₽";
+// ============================================================
+// КОНФИГУРАЦИЯ
+// ============================================================
+
+const START_CAPITAL = 1000000;
+const COMMISSION = 0.0005;
+const SLIPPAGE = 0.0005;
+const MOEX = "https://iss.moex.com/iss";
+
+const TICKERS = [
+"SBER","SBERP","GAZP","LKOH","ROSN",
+"NVTK","YDEX","GMKN","CHMF","NLMK",
+"MAGN","MTSS","MGNT","T","VTBR",
+"ALRS","AFKS","MOEX","OZON","PLZL",
+"PHOR","IRAO","HYDR","RUAL","AFLT",
+"SNGS","SNGSP","TRNFP","FLOT","PIKK",
+"HEAD","FIXP","POSI","BSPB"
+];
+
+let settings = {
+ risk:0.005,
+ maxPositions:10,
+ stop:0.012,
+ take:0.025,
+ interval:60
+};
+
+let state = {
+ cash:START_CAPITAL,
+ positions:[],
+ trades:[],
+ events:[],
+ equity:[],
+ signals:[],
+ auto:false,
+ voice:true,
+ lastScan:null,
+ lastReport:null
+};
+
+let scanning = false;
+let autoTimer = null;
+let managementTimer = null;
+let speechReady = false;
+
+// ============================================================
+// STORAGE
+// ============================================================
+
+function saveState(){
+ try{
+  localStorage.setItem("moex_paper_state",JSON.stringify(state));
+  localStorage.setItem("moex_paper_settings",JSON.stringify(settings));
+ }catch(e){
+  console.error("Не удалось сохранить данные",e);
+ }
 }
 
-function safe(x){
-    return String(x??"").replace(/[&<>"']/g,c=>({
-        "&":"&amp;","<":"&lt;",">":"&gt;",
-        '"':"&quot;","'":"&#39;"
-    }[c]));
+function loadState(){
+ try{
+  const saved=localStorage.getItem("moex_paper_state");
+  const savedSettings=localStorage.getItem("moex_paper_settings");
+
+  if(saved){
+   const parsed=JSON.parse(saved);
+   state={...state,...parsed};
+  }
+
+  if(savedSettings){
+   settings={...settings,...JSON.parse(savedSettings)};
+  }
+ }catch(e){
+  console.error("Ошибка чтения сохранённых данных",e);
+ }
 }
 
-function colorClass(x){
-    return Number(x)>=0?"green":"red";
+// ============================================================
+// HELPERS
+// ============================================================
+
+function money(value){
+ return Number(value||0).toLocaleString("ru-RU",{
+  minimumFractionDigits:2,
+  maximumFractionDigits:2
+ })+" ₽";
 }
 
-async function api(url,method="GET",body=null){
-    const options={method,headers:{"Content-Type":"application/json"}};
-    if(body) options.body=JSON.stringify(body);
-    const response=await fetch(url,options);
-    const data=await response.json();
-    if(!response.ok) throw new Error(data.detail||"Ошибка сервера");
-    return data;
+function escapeHTML(value){
+ return String(value??"").replace(/[&<>"']/g,c=>({
+  "&":"&amp;","<":"&lt;",">":"&gt;",
+  '"':"&quot;","'":"&#39;"
+ })[c]);
 }
 
-async function scan(){
-    document.getElementById("status").textContent=
-        "Сканирование рынка...";
-    try{
-        const result=await api("/api/scan","POST");
-        document.getElementById("status").textContent=
-            result.message+" · Найдено: "+(result.count||0);
-        await refresh();
-    }catch(e){
-        alert(e.message);
-    }
+function stamp(){
+ return new Date().toLocaleString("ru-RU");
 }
 
-async function auto(){
-    try{
-        const result=await api("/api/auto","POST");
-        document.getElementById("status").textContent=
-            result.auto?"Автоматический режим включён":
-            "Автоматический режим выключен";
-    }catch(e){alert(e.message)}
-}
-
-function voiceToggle(){
-    voiceEnabled=!voiceEnabled;
-    document.getElementById("status").textContent=
-        voiceEnabled?"Голос включён":"Голос выключен";
+function event(message,level="INFO"){
+ state.events.unshift({
+  id:Date.now()+Math.random(),
+  message,
+  level,
+  time:stamp()
+ });
+ state.events=state.events.slice(0,200);
+ saveState();
+ renderEvents();
+ console.log(message);
 }
 
 function speak(message){
-    if(!voiceEnabled || !("speechSynthesis" in window)) return;
-    const utterance=new SpeechSynthesisUtterance(message);
-    utterance.lang="ru-RU";
-    speechSynthesis.speak(utterance);
+ if(!state.voice || !("speechSynthesis" in window))return;
+ if(!speechReady)return;
+
+ speechSynthesis.cancel();
+
+ const utterance=new SpeechSynthesisUtterance(message);
+ utterance.lang="ru-RU";
+ utterance.rate=1;
+ speechSynthesis.speak(utterance);
 }
 
-async function closePosition(ticker){
-    if(!confirm("Закрыть виртуальную позицию "+ticker+"?"))return;
-    try{
-        await api("/api/close/"+encodeURIComponent(ticker),"POST");
-        await refresh();
-    }catch(e){alert(e.message)}
+function toggleVoice(){
+ state.voice=!state.voice;
+
+ if(state.voice){
+  speechReady=true;
+  speak("Голосовое сопровождение включено");
+ }else if("speechSynthesis" in window){
+  speechSynthesis.cancel();
+ }
+
+ saveState();
+ event("Голосовое сопровождение "+(state.voice?"включено":"выключено"));
 }
 
-async function saveSettings(){
-    const body={
-        risk_fraction:Number(document.getElementById("risk").value),
-        max_positions:Number(document.getElementById("maxpos").value),
-        stop_percent:Number(document.getElementById("stop").value),
-        take_percent:Number(document.getElementById("take").value),
-        scan_interval:Number(document.getElementById("interval").value)
-    };
-    try{
-        await api("/api/settings","POST",body);
-        alert("Настройки сохранены");
-    }catch(e){alert(e.message)}
+// Разрешаем голос после действия пользователя.
+document.addEventListener("click",()=>{
+ if(!speechReady){
+  speechReady=true;
+ }
+},{once:true});
+
+// ============================================================
+// MOEX REQUESTS
+// ============================================================
+
+async function moexRequest(path,params={}){
+ const url=new URL(MOEX+path);
+
+ for(const [key,value] of Object.entries(params)){
+  url.searchParams.set(key,value);
+ }
+
+ const response=await fetch(url.toString(),{
+  method:"GET",
+  headers:{"Accept":"application/json"}
+ });
+
+ if(!response.ok){
+  throw new Error("MOEX HTTP "+response.status);
+ }
+
+ return await response.json();
 }
 
-async function report(){
-    try{
-        const r=await api("/api/report");
-        alert(
-            "Отчёт за "+r.date+
-            "\nЗакрытых сделок: "+r.closed_trades+
-            "\nРезультат: "+money(r.realized_pnl)+
-            "\nКапитал: "+money(r.equity)
-        );
-    }catch(e){alert(e.message)}
+async function getMarketData(ticker){
+ const data=await moexRequest(
+  `/engines/stock/markets/shares/securities/${ticker}.json`,
+  {
+   "iss.meta":"off",
+   "iss.only":"marketdata,candles",
+   "marketdata.columns":"SECID,LAST,BID,OFFER,OPEN,HIGH,LOW,VALTODAY",
+   "candles.columns":"begin,open,close,high,low,volume",
+   "interval":"10"
+  }
+ );
+
+ const market=data.marketdata;
+ const candles=data.candles;
+
+ if(!market || !market.data.length){
+  throw new Error("Нет котировки "+ticker);
+ }
+
+ const row={};
+ market.columns.forEach((key,i)=>{
+  row[key]=market.data[0][i];
+ });
+
+ const last=Number(row.LAST);
+ const bid=Number(row.BID)||last;
+ const ask=Number(row.OFFER)||last;
+
+ if(!last || !Number.isFinite(last)){
+  throw new Error("Нет актуальной цены "+ticker);
+ }
+
+ const bars=(candles?.data||[]).map(item=>{
+  const obj={};
+  candles.columns.forEach((key,i)=>{
+   obj[key]=item[i];
+  });
+  return {
+   time:obj.begin,
+   open:Number(obj.open),
+   close:Number(obj.close),
+   high:Number(obj.high),
+   low:Number(obj.low),
+   volume:Number(obj.volume)||0
+  };
+ }).filter(x=>Number.isFinite(x.close)&&x.close>0);
+
+ return {
+  ticker,last,bid,ask,
+  open:Number(row.OPEN)||null,
+  volume:Number(row.VALTODAY)||0,
+  candles:bars
+ };
 }
 
-function renderChart(rows){
-    const labels=rows.map(x=>
-        new Date(x.timestamp).toLocaleTimeString("ru-RU")
-    );
-    const values=rows.map(x=>x.equity);
-    const ctx=document.getElementById("equityChart");
+// ============================================================
+// INDICATORS
+// ============================================================
 
-    if(chart) chart.destroy();
+function EMA(values,period){
+ if(values.length<period)return null;
 
-    chart=new Chart(ctx,{
-        type:"line",
-        data:{
-            labels,
-            datasets:[{
-                label:"Капитал",
-                data:values,
-                borderColor:"#42d392",
-                backgroundColor:"rgba(66,211,146,.10)",
-                fill:true,
-                tension:.2,
-                pointRadius:0
-            }]
-        },
-        options:{
-            responsive:true,
-            animation:false,
-            plugins:{legend:{labels:{color:"#e7ecf7"}}},
-            scales:{
-                x:{ticks:{color:"#92a1bb"}},
-                y:{ticks:{color:"#92a1bb"}}
-            }
-        }
+ let result=values.slice(0,period).reduce((a,b)=>a+b,0)/period;
+ const alpha=2/(period+1);
+
+ for(let i=period;i<values.length;i++){
+  result=values[i]*alpha+result*(1-alpha);
+ }
+
+ return result;
+}
+
+function RSI(values,period=14){
+ if(values.length<period+1)return null;
+
+ let gain=0;
+ let loss=0;
+
+ for(let i=values.length-period;i<values.length;i++){
+  const diff=values[i]-values[i-1];
+  if(diff>0)gain+=diff;
+  else loss+=Math.abs(diff);
+ }
+
+ const avgGain=gain/period;
+ const avgLoss=loss/period;
+
+ if(avgLoss===0)return 100;
+
+ return 100-(100/(1+avgGain/avgLoss));
+}
+
+function analyze(data){
+ const closes=data.candles.map(x=>x.close);
+ const volumes=data.candles.map(x=>x.volume);
+
+ if(closes.length<30)return null;
+
+ const fast=EMA(closes,9);
+ const slow=EMA(closes,21);
+ const strength=RSI(closes);
+
+ const prevFast=EMA(closes.slice(0,-1),9);
+ const prevSlow=EMA(closes.slice(0,-1),21);
+
+ if(fast===null||slow===null||strength===null)return null;
+
+ const recentVolume=volumes.slice(-5).reduce((a,b)=>a+b,0)/5;
+ const oldVolume=volumes.slice(-20,-5).reduce((a,b)=>a+b,0)/15;
+
+ let score=0;
+ const reasons=[];
+
+ if(fast>slow){
+  score++;
+  reasons.push("EMA 9 выше EMA 21");
+ }
+
+ if(prevFast<=prevSlow&&fast>slow){
+  score+=2;
+  reasons.push("Пересечение EMA вверх");
+ }
+
+ if(strength>=50&&strength<=70){
+  score++;
+  reasons.push("RSI в рабочем диапазоне");
+ }
+
+ if(oldVolume>0&&recentVolume>oldVolume){
+  score++;
+  reasons.push("Объём выше среднего");
+ }
+
+ if(closes.at(-1)>closes.at(-2)){
+  score++;
+  reasons.push("Положительная свеча");
+ }
+
+ return {
+  score,
+  rsi:strength,
+  fast,
+  slow,
+  reasons,
+  reference:closes.at(-1)
+ };
+}
+
+// ============================================================
+// VIRTUAL ACCOUNT
+// ============================================================
+
+function marketValue(){
+ return state.positions.reduce((total,p)=>{
+  const price=p.lastPrice||p.entry;
+  return total+p.quantity*price;
+ },0);
+}
+
+function equity(){
+ return state.cash+marketValue();
+}
+
+function totalPnl(){
+ return equity()-START_CAPITAL;
+}
+
+function openPosition(data,analysis){
+ if(state.positions.some(p=>p.ticker===data.ticker))return false;
+
+ if(state.positions.length>=settings.maxPositions)return false;
+
+ const price=data.ask*(1+SLIPPAGE);
+
+ const riskMoney=equity()*settings.risk;
+ const stopDistance=price*settings.stop;
+
+ if(stopDistance<=0)return false;
+
+ let quantity=Math.floor(riskMoney/stopDistance);
+
+ const maxAffordable=Math.floor(
+  state.cash/(price*(1+COMMISSION))
+ );
+
+ quantity=Math.min(quantity,maxAffordable);
+
+ if(quantity<=0)return false;
+
+ const gross=quantity*price;
+ const fee=gross*COMMISSION;
+ const total=gross+fee;
+
+ if(total>state.cash)return false;
+
+ state.cash-=total;
+
+ const position={
+  ticker:data.ticker,
+  quantity,
+  entry:price,
+  lastPrice:data.last,
+  stop:price*(1-settings.stop),
+  target:price*(1+settings.take),
+  fee,
+  entryTime:stamp(),
+  reason:analysis.reasons.join("; ")
+ };
+
+ state.positions.push(position);
+
+ state.trades.unshift({
+  time:stamp(),
+  ticker:data.ticker,
+  side:"BUY",
+  quantity,
+  price,
+  pnl:-fee,
+  reason:"SIGNAL"
+ });
+
+ event(
+  "ПОКУПКА "+data.ticker+" · "+
+  quantity+" акций · "+money(price)
+ );
+
+ speak("Виртуальная покупка "+data.ticker);
+
+ saveState();
+ return true;
+}
+
+function closePosition(ticker,price,reason){
+ const index=state.positions.findIndex(p=>p.ticker===ticker);
+ if(index<0)return false;
+
+ const p=state.positions[index];
+
+ const execution=price*(1-SLIPPAGE);
+ const gross=execution*p.quantity;
+ const fee=gross*COMMISSION;
+
+ const pnl=(execution-p.entry)*p.quantity-p.fee-fee;
+
+ state.cash+=gross-fee;
+
+ state.positions.splice(index,1);
+
+ state.trades.unshift({
+  time:stamp(),
+  ticker,
+  side:"SELL",
+  quantity:p.quantity,
+  price:execution,
+  pnl,
+  reason
+ });
+
+ event(
+  "ПРОДАЖА "+ticker+" · "+
+  money(pnl)+" · "+reason,
+  pnl>=0?"SUCCESS":"WARNING"
+ );
+
+ speak(
+  "Продажа "+ticker+
+  ". Результат "+Math.round(pnl)+" рублей. "+reason
+ );
+
+ saveState();
+ return true;
+}
+
+// ============================================================
+// POSITION MANAGEMENT
+// ============================================================
+
+async function managePositions(){
+ for(const p of [...state.positions]){
+  try{
+   const data=await getMarketData(p.ticker);
+   p.lastPrice=data.last;
+
+   if(data.bid<=p.stop){
+    closePosition(p.ticker,data.bid,"STOP LOSS");
+   }else if(data.bid>=p.target){
+    closePosition(p.ticker,data.bid,"TAKE PROFIT");
+   }else if(isAfterSession()){
+    closePosition(p.ticker,data.bid,"END OF SESSION");
+   }
+  }catch(e){
+   console.warn("Ошибка обновления позиции",p.ticker,e);
+  }
+ }
+
+ saveState();
+ render();
+}
+
+function isAfterSession(){
+ const parts=new Intl.DateTimeFormat("en-GB",{
+  timeZone:"Europe/Moscow",
+  hour:"2-digit",
+  minute:"2-digit",
+  hourCycle:"h23"
+ }).format(new Date()).split(":");
+
+ const minutes=Number(parts[0])*60+Number(parts[1]);
+
+ // Консервативный ориентир, не официальный календарь биржи.
+ return minutes>=18*60+40;
+}
+
+// ============================================================
+// MARKET SCANNER
+// ============================================================
+
+async function scanMarket(){
+ if(scanning)return;
+
+ scanning=true;
+
+ const button=document.getElementById("scanButton");
+ button.disabled=true;
+
+ setStatus("Сканирование MOEX...");
+
+ event("Начато сканирование рынка");
+
+ const results=[];
+ let successful=0;
+
+ try{
+  for(const ticker of TICKERS){
+   try{
+    const data=await getMarketData(ticker);
+    const analysis=analyze(data);
+
+    if(!analysis)continue;
+
+    successful++;
+
+    results.push({
+     ticker,
+     price:data.last,
+     score:analysis.score,
+     rsi:analysis.rsi,
+     reasons:analysis.reasons
     });
-}
 
-async function refresh(){
-    try{
-        const d=await api("/api/status");
-
-        document.getElementById("equity").textContent=
-            money(d.equity);
-        document.getElementById("cash").textContent=
-            money(d.cash);
-
-        const pnl=document.getElementById("pnl");
-        pnl.textContent=money(d.total_pnl);
-        pnl.className="metric "+colorClass(d.total_pnl);
-
-        document.getElementById("positionsCount").textContent=
-            d.positions.length;
-
-        document.getElementById("winRate").textContent=
-            Number(d.statistics.win_rate).toFixed(1)+"%";
-
-        document.getElementById("tradeCount").textContent=
-            d.statistics.closed_trades;
-
-        document.getElementById("status").textContent=
-            "Последнее сканирование: "+(d.last_scan||"ещё не проводилось");
-
-        document.getElementById("positions").innerHTML=
-            d.positions.map(p=>`
-            <tr>
-            <td>${safe(p.ticker)}</td>
-            <td>${p.quantity}</td>
-            <td>${money(p.entry_price)}</td>
-            <td>${money(p.last_price)}</td>
-            <td>${money(p.stop_price)}</td>
-            <td>${money(p.take_price)}</td>
-            <td class="${colorClass(p.unrealized_pnl)}">
-                ${money(p.unrealized_pnl)}
-            </td>
-            <td><button class="danger"
-                onclick="closePosition('${safe(p.ticker)}')">
-                Закрыть</button></td>
-            </tr>`).join("");
-
-        document.getElementById("signals").innerHTML=
-            d.scan_results.map(s=>`
-            <tr>
-            <td>${safe(s.ticker)}</td>
-            <td>${money(s.price)}</td>
-            <td>${s.score}</td>
-            <td>${s.rsi}</td>
-            <td>${safe(s.reasons.join(", "))}</td>
-            </tr>`).join("");
-
-        document.getElementById("trades").innerHTML=
-            d.trades.map(t=>`
-            <tr>
-            <td>${safe(t.timestamp)}</td>
-            <td>${safe(t.ticker)}</td>
-            <td>${safe(t.side)}</td>
-            <td>${t.quantity}</td>
-            <td>${money(t.price)}</td>
-            <td class="${colorClass(t.pnl)}">${money(t.pnl)}</td>
-            <td>${safe(t.reason)}</td>
-            </tr>`).join("");
-
-        document.getElementById("messages").innerHTML=
-            d.events.map(e=>`
-            <div class="message">
-            ${safe(e.timestamp)} · ${safe(e.level)} ·
-            ${safe(e.message)}
-            </div>`).join("");
-
-        renderChart(d.equity_history);
-
-        for(const e of d.events.slice().reverse()){
-            if(!previousEvents.has(e.id)){
-                if(
-                    e.message.includes("ВИРТУАЛЬНАЯ ПОКУПКА") ||
-                    e.message.includes("ВИРТУАЛЬНАЯ ПРОДАЖА") ||
-                    e.message.includes("Итог дня")
-                ){
-                    speak(e.message);
-                }
-                previousEvents.add(e.id);
-            }
-        }
-
-    }catch(e){
-        document.getElementById("status").textContent=
-            "Ошибка подключения: "+e.message;
+    if(analysis.score>=4){
+     openPosition(data,analysis);
     }
+
+    setStatus(
+     "Проверка "+ticker+" · "+
+     successful+" инструментов обработано"
+    );
+
+   }catch(e){
+    console.warn(ticker,e.message);
+   }
+
+   await new Promise(resolve=>setTimeout(resolve,120));
+  }
+
+  state.signals=results.sort((a,b)=>b.score-a.score);
+  state.lastScan=stamp();
+
+  event(
+   "Сканирование завершено. Проверено инструментов: "+
+   successful
+  );
+
+  speak("Сканирование завершено");
+
+  await managePositions();
+  saveEquity();
+  render();
+
+  setStatus(
+   "Готово. Проверено инструментов: "+successful
+  );
+
+ }catch(e){
+  event("Ошибка сканирования: "+e.message,"ERROR");
+  setStatus("Ошибка: "+e.message);
+ }finally{
+  scanning=false;
+  button.disabled=false;
+ }
 }
 
-refresh();
-setInterval(refresh,10000);
+// ============================================================
+// EQUITY HISTORY
+// ============================================================
+
+function saveEquity(){
+ state.equity.push({
+  time:stamp(),
+  value:equity()
+ });
+
+ state.equity=state.equity.slice(-500);
+ saveState();
+}
+
+// ============================================================
+// AUTO MODE
+// ============================================================
+
+function toggleAuto(){
+ state.auto=!state.auto;
+
+ document.getElementById("autoButton").textContent=
+  state.auto?"АВТОРЕЖИМ: ВКЛ":"АВТОРЕЖИМ: ВЫКЛ";
+
+ if(state.auto){
+  event("Автоматический режим включён");
+  speak("Автоматический режим включён");
+
+  runAutoCycle();
+
+  autoTimer=setInterval(()=>{
+   runAutoCycle();
+  },Math.max(30,settings.interval)*1000);
+
+ }else{
+  clearInterval(autoTimer);
+  event("Автоматический режим остановлен");
+  speak("Автоматический режим остановлен");
+ }
+
+ saveState();
+}
+
+async function runAutoCycle(){
+ if(!state.auto||scanning)return;
+
+ await managePositions();
+
+ if(!isAfterSession()){
+  await scanMarket();
+ }
+}
+
+// ============================================================
+// DAILY REPORT
+// ============================================================
+
+function makeReport(){
+ const today=new Date().toLocaleDateString("ru-RU");
+
+ const todayTrades=state.trades.filter(t=>
+  t.time.startsWith(today)
+ );
+
+ const closed=todayTrades.filter(t=>t.side==="SELL");
+
+ const pnl=closed.reduce((sum,t)=>sum+t.pnl,0);
+
+ const report={
+  date:today,
+  trades:closed.length,
+  pnl,
+  equity:equity()
+ };
+
+ state.lastReport=report;
+
+ event(
+  "ИТОГ ДНЯ: "+money(pnl)+
+  ". Закрытых сделок: "+closed.length
+ );
+
+ speak(
+  "Итог дня. Результат "+Math.round(pnl)+" рублей"
+ );
+
+ saveState();
+
+ alert(
+  "ОТЧЁТ ЗА "+today+
+  "\n\nЗакрытых сделок: "+closed.length+
+  "\nРезультат: "+money(pnl)+
+  "\nКапитал: "+money(equity())
+ );
+}
+
+// ============================================================
+// SETTINGS
+// ============================================================
+
+function saveSettings(){
+ const risk=Number(document.getElementById("risk").value);
+ const max=Number(document.getElementById("maxPositions").value);
+ const stop=Number(document.getElementById("stop").value);
+ const take=Number(document.getElementById("take").value);
+ const interval=Number(document.getElementById("interval").value);
+
+ if(risk<0.001||risk>0.02||
+    max<1||max>30||
+    stop<0.002||stop>0.1||
+    take<0.002||take>0.2||
+    interval<30){
+  alert("Проверь значения настроек");
+  return;
+ }
+
+ settings={risk,maxPositions:max,stop,take,interval};
+
+ localStorage.setItem("moex_paper_settings",JSON.stringify(settings));
+
+ if(state.auto){
+  clearInterval(autoTimer);
+  autoTimer=setInterval(runAutoCycle,interval*1000);
+ }
+
+ event("Настройки сохранены");
+ alert("Настройки сохранены");
+}
+
+// ============================================================
+// RESET
+// ============================================================
+
+function resetAccount(){
+ if(!confirm(
+  "Удалить историю и сбросить виртуальный счёт до 1 000 000 ₽?"
+ ))return;
+
+ if(state.auto){
+  state.auto=false;
+  clearInterval(autoTimer);
+ }
+
+ state={
+  cash:START_CAPITAL,
+  positions:[],
+  trades:[],
+  events:[],
+  equity:[],
+  signals:[],
+  auto:false,
+  voice:state.voice,
+  lastScan:null,
+  lastReport:null
+ };
+
+ saveState();
+ render();
+
+ event("Счёт сброшен");
+}
+
+// ============================================================
+// RENDER
+// ============================================================
+
+function setStatus(text){
+ document.getElementById("status").textContent=text;
+}
+
+function renderPositions(){
+ const html=state.positions.map(p=>{
+  const price=p.lastPrice||p.entry;
+  const pnl=(price-p.entry)*p.quantity-p.fee;
+
+  return `
+  <tr>
+   <td>${escapeHTML(p.ticker)}</td>
+   <td>${p.quantity}</td>
+   <td>${money(p.entry)}</td>
+   <td>${money(price)}</td>
+   <td>${money(p.stop)}</td>
+   <td>${money(p.target)}</td>
+   <td class="${pnl>=0?"green":"red"}">${money(pnl)}</td>
+   <td><button class="danger"
+    onclick="manualClose('${escapeHTML(p.ticker)}')">
+    Закрыть</button></td>
+  </tr>`;
+ }).join("");
+
+ document.getElementById("positions").innerHTML=
+  html||'<tr><td colspan="8">Открытых позиций нет</td></tr>';
+}
+
+async function manualClose(ticker){
+ const p=state.positions.find(x=>x.ticker===ticker);
+ if(!p)return;
+
+ if(!confirm("Закрыть позицию "+ticker+"?"))return;
+
+ try{
+  const data=await getMarketData(ticker);
+  closePosition(ticker,data.bid,"MANUAL CLOSE");
+  render();
+ }catch(e){
+  alert("Не удалось получить котировку: "+e.message);
+ }
+}
+
+function renderSignals(){
+ document.getElementById("signals").innerHTML=
+ state.signals.map(s=>`
+ <tr>
+  <td>${escapeHTML(s.ticker)}</td>
+  <td>${money(s.price)}</td>
+  <td>${s.score}</td>
+  <td>${s.rsi.toFixed(1)}</td>
+  <td>${escapeHTML(s.reasons.join(", "))}</td>
+ </tr>`).join("")||
+ '<tr><td colspan="5">Нажми «Сканировать рынок»</td></tr>';
+}
+
+function renderTrades(){
+ document.getElementById("trades").innerHTML=
+ state.trades.slice(0,100).map(t=>`
+ <tr>
+  <td>${escapeHTML(t.time)}</td>
+  <td>${escapeHTML(t.ticker)}</td>
+  <td>${escapeHTML(t.side)}</td>
+  <td>${t.quantity}</td>
+  <td>${money(t.price)}</td>
+  <td class="${t.pnl>=0?"green":"red"}">${money(t.pnl)}</td>
+  <td>${escapeHTML(t.reason)}</td>
+ </tr>`).join("")||
+ '<tr><td colspan="7">Сделок пока нет</td></tr>';
+}
+
+function renderEvents(){
+ document.getElementById("events").innerHTML=
+ state.events.slice(0,100).map(e=>`
+ <div class="event">
+  ${escapeHTML(e.time)} ·
+  ${escapeHTML(e.level)} ·
+  ${escapeHTML(e.message)}
+ </div>`).join("")||
+ '<div class="event">Событий пока нет</div>';
+}
+
+function renderMetrics(){
+ const eq=equity();
+ const pnl=eq-START_CAPITAL;
+
+ document.getElementById("equity").textContent=money(eq);
+ document.getElementById("cash").textContent=money(state.cash);
+
+ const pnlElement=document.getElementById("totalPnl");
+ pnlElement.textContent=money(pnl);
+ pnlElement.className="metric "+(pnl>=0?"green":"red");
+
+ document.getElementById("positionCount").textContent=
+  state.positions.length;
+
+ const closed=state.trades.filter(t=>t.side==="SELL");
+
+ const wins=closed.filter(t=>t.pnl>0).length;
+
+ document.getElementById("tradeCount").textContent=closed.length;
+
+ document.getElementById("winRate").textContent=
+  (closed.length?wins/closed.length*100:0).toFixed(1)+"%";
+}
+
+function drawChart(){
+ const canvas=document.getElementById("equityChart");
+ const rect=canvas.getBoundingClientRect();
+ const ratio=window.devicePixelRatio||1;
+
+ canvas.width=rect.width*ratio;
+ canvas.height=260*ratio;
+
+ const ctx=canvas.getContext("2d");
+ ctx.scale(ratio,ratio);
+
+ const width=rect.width;
+ const height=260;
+
+ ctx.clearRect(0,0,width,height);
+
+ const points=state.equity;
+
+ if(points.length<2){
+  ctx.fillStyle="#91a1bb";
+  ctx.font="13px Arial";
+  ctx.fillText("График появится после первых измерений капитала",12,35);
+  return;
+ }
+
+ const values=points.map(p=>p.value);
+ const min=Math.min(...values,START_CAPITAL);
+ const max=Math.max(...values,START_CAPITAL);
+ const range=Math.max(1,max-min);
+
+ const pad=25;
+
+ ctx.strokeStyle="#35425d";
+ ctx.lineWidth=1;
+
+ for(let i=0;i<4;i++){
+  const y=pad+(height-pad*2)*i/3;
+  ctx.beginPath();
+  ctx.moveTo(0,y);
+  ctx.lineTo(width,y);
+  ctx.stroke();
+ }
+
+ ctx.strokeStyle="#32d399";
+ ctx.lineWidth=2;
+ ctx.beginPath();
+
+ values.forEach((v,i)=>{
+  const x=pad+(width-pad*2)*i/(values.length-1);
+  const y=height-pad-(v-min)/range*(height-pad*2);
+
+  if(i===0)ctx.moveTo(x,y);
+  else ctx.lineTo(x,y);
+ });
+
+ ctx.stroke();
+
+ ctx.fillStyle="#91a1bb";
+ ctx.font="11px Arial";
+ ctx.fillText(money(max),5,15);
+ ctx.fillText(money(min),5,height-5);
+}
+
+function render(){
+ renderMetrics();
+ renderPositions();
+ renderSignals();
+ renderTrades();
+ renderEvents();
+ drawChart();
+
+ document.getElementById("autoButton").textContent=
+  state.auto?"АВТОРЕЖИМ: ВКЛ":"АВТОРЕЖИМ: ВЫКЛ";
+}
+
+// ============================================================
+// INITIAL START
+// ============================================================
+
+function init(){
+ loadState();
+
+ document.getElementById("risk").value=settings.risk;
+ document.getElementById("maxPositions").value=settings.maxPositions;
+ document.getElementById("stop").value=settings.stop;
+ document.getElementById("take").value=settings.take;
+ document.getElementById("interval").value=settings.interval;
+
+ render();
+
+ event("Приложение запущено в браузере");
+
+ // Обновление позиций в открытой вкладке.
+ managementTimer=setInterval(async()=>{
+  if(state.positions.length){
+   await managePositions();
+   saveEquity();
+   render();
+  }
+ },15000);
+
+ window.addEventListener("resize",drawChart);
+}
+
+init();
+
 </script>
 </body>
 </html>
-"""
-
-
-@app.get("/", response_class=HTMLResponse)
-def home():
-    return HTML
-
-
-# ============================================================
-# INITIALIZATION
-# ============================================================
-
-init_db()
